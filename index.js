@@ -1,0 +1,158 @@
+'use strict'
+
+const fs = require('fs')
+const path = require('path')
+const bedrock = require('bedrock-protocol')
+const { loadDotEnv } = require('./lib/load-env')
+const { fetchServerInfo } = require('./lib/fetch-server-info')
+const { attachHttpNethernetSignalling } = require('./lib/http-nethernet-signalling')
+const { resolveProfilesFolder, ensureProfilesFolder } = require('./lib/profiles-folder')
+
+loadDotEnv()
+
+const host = process.env.HOST || '127.0.0.1'
+const port = Number(process.env.PORT || 19214)
+const username = process.env.USERNAME
+const offline = process.env.OFFLINE === 'true'
+let version = process.env.VERSION || undefined
+const transport = (process.env.TRANSPORT || 'nethernet').toLowerCase()
+const pingTimeout = Number(process.env.PING_TIMEOUT || 10000)
+const connectTimeout = Number(process.env.CONNECT_TIMEOUT || 20000)
+const raknetBackend = process.env.RAKNET_BACKEND || 'raknet-native'
+const reconnectMs = Number(process.env.RECONNECT_MS || 15000)
+
+let profilesFolder
+try {
+  profilesFolder = ensureProfilesFolder(resolveProfilesFolder(__dirname))
+} catch (err) {
+  console.error(err.message)
+  process.exit(1)
+}
+
+if (!username) {
+  console.error('Set USERNAME in .env (Xbox gamertag or any label for token cache).')
+  process.exit(1)
+}
+
+if (offline && transport === 'nethernet') {
+  console.error('This server uses online-mode + Nethernet. Set OFFLINE=false in .env.')
+  process.exit(1)
+}
+
+function log (...args) {
+  console.log(new Date().toISOString(), ...args)
+}
+
+function onMsaCode (data) {
+  log('Microsoft sign-in required (first run or expired token):')
+  log(data.message)
+  log('Open:', data.verification_uri)
+  log('Enter code:', data.user_code)
+}
+
+let client
+let reconnectTimer
+let intentionalClose = false
+
+async function connect () {
+  if (client) {
+    intentionalClose = true
+    try { client.close() } catch { /* ignore */ }
+    intentionalClose = false
+    client = null
+  }
+
+  const joinBase = `http://${host}:${port}`
+
+  if (transport === 'nethernet') {
+    try {
+      const info = await fetchServerInfo(host, port)
+      if (!version) version = info.version
+      log(`Server ${info.name} — Bedrock ${info.version} (protocol ${info.protocol}), ${info.players}/${info.maxPlayers} online`)
+    } catch (err) {
+      log('Could not GET /v1/join:', err.message)
+      if (!version) {
+        log('Set VERSION in .env (e.g. 1.26.60) or fix HTTP access to the game port.')
+        scheduleReconnect('metadata')
+        return
+      }
+    }
+  }
+
+  log(`Auth cache: ${profilesFolder}`)
+  log(`Connecting to ${host}:${port} as ${username} (transport=${transport}, offline=${offline})…`)
+
+  const clientOptions = {
+    host,
+    port,
+    username,
+    offline,
+    version,
+    followPort: false,
+    pingTimeout,
+    connectTimeout,
+    profilesFolder,
+    onMsaCode,
+    conLog: (msg) => log('[bedrock]', msg)
+  }
+
+  if (transport === 'nethernet') {
+    Object.assign(clientOptions, {
+      transport: 'nethernet',
+      skipPing: true,
+      nethernet: { networkId: 1n, signalling: 'lan' }
+    })
+  } else {
+    Object.assign(clientOptions, { raknetBackend })
+  }
+
+  client = bedrock.createClient(clientOptions)
+
+  if (transport === 'nethernet') {
+    client.prependOnceListener('session', () => {
+      attachHttpNethernetSignalling(client, joinBase)
+    })
+  }
+
+  client.on('connect_allowed', () => log('Ready to open game connection'))
+  client.on('join', () => log('Joined — in game (AFK)'))
+  client.on('spawn', () => log('Spawned in world'))
+  client.on('heartbeat', () => { /* keep-alive OK */ })
+
+  client.on('kick', (packet) => {
+    log('Kicked:', packet.message || packet)
+    scheduleReconnect('kick')
+  })
+
+  client.on('error', (err) => {
+    log('Error:', err.message || err)
+  })
+
+  client.on('close', () => {
+    log('Connection closed')
+    client = null
+    if (!intentionalClose) scheduleReconnect('close')
+  })
+}
+
+function scheduleReconnect (reason) {
+  if (!reconnectMs || reconnectTimer) return
+  log(`Reconnect in ${reconnectMs}ms (${reason})…`)
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null
+    connect().catch((err) => log('Reconnect failed:', err.message))
+  }, reconnectMs)
+}
+
+process.on('SIGINT', () => {
+  log('Shutting down…')
+  intentionalClose = true
+  if (reconnectTimer) clearTimeout(reconnectTimer)
+  if (client) client.close()
+  process.exit(0)
+})
+
+connect().catch((err) => {
+  log('Fatal:', err.message)
+  process.exit(1)
+})

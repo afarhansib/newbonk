@@ -1,0 +1,10 @@
+services:
+  bot:
+    build: .
+    container_name: newbonk-bot
+    env_file: .env
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
+    # Bedrock: outbound UDP/WebRTC/HTTPS to your game server
+    network_mode: host
