@@ -7,6 +7,8 @@ const { loadDotEnv } = require('./lib/load-env')
 const { fetchServerInfo } = require('./lib/fetch-server-info')
 const { resolveBedrockVersion } = require('./lib/resolve-version')
 const { attachHttpNethernetSignalling } = require('./lib/http-nethernet-signalling')
+const { attachClientReadyHandshake } = require('./lib/client-ready')
+const { attachWorldSync } = require('./lib/world-sync')
 const { resolveProfilesFolder, ensureProfilesFolder } = require('./lib/profiles-folder')
 
 loadDotEnv()
@@ -107,7 +109,10 @@ async function connect () {
     connectTimeout,
     profilesFolder,
     onMsaCode,
-    conLog: (msg) => log('[bedrock]', msg)
+    conLog: (msg) => log('[bedrock]', msg),
+    // Must stay true or bedrock-protocol never emits `spawn` (see client.js onPlayStatus).
+    // lib/client-ready.js still sends loading_screen + early init on start_game.
+    autoInitPlayer: true
   }
 
   if (transport === 'nethernet') {
@@ -121,6 +126,9 @@ async function connect () {
   }
 
   client = bedrock.createClient(clientOptions)
+
+  attachClientReadyHandshake(client, { log })
+  attachWorldSync(client, { log })
 
   if (transport === 'nethernet') {
     client.prependOnceListener('session', () => {
