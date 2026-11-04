@@ -90,7 +90,7 @@ function scheduleReconnect (reason, { delayMs } = {}) {
   const delay =
     delayMs ??
     (isSkinLive
-      ? Number(process.env.SKIN_LIVE_RECONNECT_MS || 1000)
+      ? Number(process.env.SKIN_LIVE_RECONNECT_MS || 5000)
       : reconnectPolicy.nextDelayMs())
 
   if (!isSkinLive) reconnectPolicy.recordReconnectScheduled()

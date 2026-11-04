@@ -31,6 +31,7 @@ Minecraft Bedrock **AFK bot** (Nethernet BDS) → later **VPS / SaaS** for frien
   - **`resolveBedrockVersion`** — 1.26.61 → library **1.26.60** (protocol 2225)
   - Local test: `HOST=127.0.0.1` `PORT=19132`, `PACKET_DEBUG=1` to see corrections
 - [x] **Essentials** — auto respawn (`lib/auto-respawn.js`), chat log (`lib/chat-log.js`), graceful Ctrl+C leave (`lib/shutdown.js`)
+- [x] **Skins (settled for now)** — capture `player_skin` → `data/skins/captured/`; `npm run skin:pick` / `skin:use` → login JWT in `data/skins/<profile>.json`. **Most reliable:** pick skin **before** `npm start`. **While online:** `!skin <key>` or `skin:pick` sends wardrobe `player_skin`, persists active file, then **soft reconnect** (`SKIN_LIVE_SOFT_RECONNECT`, **5s** re-login via `SKIN_LIVE_RECONNECT_MS` — faster reconnect often shows **Steve**). Some captures still **invisible or Steve** (BDS trust / `profile_hash` / persona hybrid); works on real client ≠ guaranteed on bot. No true dressing-room live swap without reconnect on this stack yet.
 
 ## In progress / ops
 
@@ -59,6 +60,8 @@ Minecraft Bedrock **AFK bot** (Nethernet BDS) → later **VPS / SaaS** for frien
 | `lib/resolve-version.js` | Patch → minecraft-data version |
 | `lib/fetch-server-info.js` | `GET /v1/join` |
 | `lib/profiles-folder.js` | `AUTH_PROFILE` / `PROFILES_FOLDER` |
+| `lib/skin-catalog.js`, `lib/skin-broadcast.js`, `lib/skin-hot-swap.js` | Captures, active skin, live swap + soft reconnect |
+| `data/skins/captured/*.skin.json` | Wire-format captures (prefer over `.login.json` alone) |
 | `docker-compose.yml` | `env_file: .env`, volume `./data` |
 | `scripts/deploy-docker.sh` | rsync + compose on `bonk` |
 
@@ -67,6 +70,8 @@ Minecraft Bedrock **AFK bot** (Nethernet BDS) → later **VPS / SaaS** for frien
 ```bash
 npm run ping          # /v1/join + legacy RakNet probe
 npm start             # local bot
+npm run skin:list     # captured skins
+npm run skin:pick     # set active skin (+ live swap if bot running)
 npm run deploy:bonk   # sync + docker on bonk
 ssh bonk 'cd /root/newbonk && docker compose logs -f --tail=50'
 ```
@@ -87,3 +92,4 @@ ssh bonk 'cd /root/newbonk && docker compose logs -f --tail=50'
 |------|------|
 | 2026-11-03 | Initial Nethernet bot, Docker deploy to bonk, AUTH_PROFILE folders |
 | 2026-11-04 | **M1** — Full player sim on local 1.26.61 BDS (client-ready + auth input + spawn fix) |
+| 2026-11-04 | **Skins** — capture + pick + soft reconnect workflow documented; live swap without reconnect deferred |
