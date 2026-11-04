@@ -5,6 +5,7 @@ const path = require('path')
 const bedrock = require('bedrock-protocol')
 const { loadDotEnv } = require('./lib/load-env')
 const { fetchServerInfo } = require('./lib/fetch-server-info')
+const { resolveBedrockVersion } = require('./lib/resolve-version')
 const { attachHttpNethernetSignalling } = require('./lib/http-nethernet-signalling')
 const { resolveProfilesFolder, ensureProfilesFolder } = require('./lib/profiles-folder')
 
@@ -63,12 +64,13 @@ async function connect () {
   }
 
   const joinBase = `http://${host}:${port}`
+  let serverInfo
 
   if (transport === 'nethernet') {
     try {
-      const info = await fetchServerInfo(host, port)
-      if (!version) version = info.version
-      log(`Server ${info.name} — Bedrock ${info.version} (protocol ${info.protocol}), ${info.players}/${info.maxPlayers} online`)
+      serverInfo = await fetchServerInfo(host, port)
+      if (!version) version = serverInfo.version
+      log(`Server ${serverInfo.name} — Bedrock ${serverInfo.version} (protocol ${serverInfo.protocol}), ${serverInfo.players}/${serverInfo.maxPlayers} online`)
     } catch (err) {
       log('Could not GET /v1/join:', err.message)
       if (!version) {
@@ -77,6 +79,18 @@ async function connect () {
         return
       }
     }
+  }
+
+  try {
+    const resolved = resolveBedrockVersion(version, serverInfo?.protocol)
+    if (serverInfo && resolved !== serverInfo.version) {
+      log(`Library has no data for ${serverInfo.version}; using ${resolved} (same protocol ${serverInfo.protocol})`)
+    }
+    version = resolved
+  } catch (err) {
+    log('Error:', err.message)
+    scheduleReconnect('version')
+    return
   }
 
   log(`Auth cache: ${profilesFolder}`)

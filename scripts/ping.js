@@ -5,6 +5,7 @@ const { ping } = require('bedrock-protocol')
 const Options = require('bedrock-protocol/src/options')
 const { loadDotEnv } = require('../lib/load-env')
 const { fetchServerInfo } = require('../lib/fetch-server-info')
+const { resolveBedrockVersion } = require('../lib/resolve-version')
 
 loadDotEnv()
 
@@ -37,7 +38,16 @@ async function tryPing (label, opts) {
     const info = await fetchServerInfo(host, port, timeout)
     console.log('=== BDS HTTP /v1/join OK ===')
     console.log(JSON.stringify(info, null, 2))
-    console.log(`\nSuggested .env:\n  TRANSPORT=nethernet\n  VERSION=${info.version}`)
+    let suggested
+    try {
+      suggested = resolveBedrockVersion(info.version, info.protocol)
+    } catch {
+      suggested = info.version
+    }
+    console.log(`\nSuggested .env:\n  TRANSPORT=nethernet\n  VERSION=${suggested}`)
+    if (suggested !== info.version) {
+      console.log(`  (server reports ${info.version}; library uses ${suggested} for protocol ${info.protocol})`)
+    }
     console.log('\n(RakNet ping often fails when server.properties has transport=nethernet — that is expected.)')
     process.exit(0)
   } catch (err) {
