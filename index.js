@@ -112,7 +112,8 @@ async function connect () {
     conLog: (msg) => log('[bedrock]', msg),
     // Must stay true or bedrock-protocol never emits `spawn` (see client.js onPlayStatus).
     // lib/client-ready.js still sends loading_screen + early init on start_game.
-    autoInitPlayer: true
+    autoInitPlayer: true,
+    batchingInterval: Number(process.env.BATCHING_INTERVAL_MS || 10) || 10
   }
 
   if (transport === 'nethernet') {
