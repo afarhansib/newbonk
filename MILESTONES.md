@@ -30,6 +30,7 @@ Minecraft Bedrock **AFK bot** (Nethernet BDS) → later **VPS / SaaS** for frien
   - **`autoInitPlayer: true`** — bedrock-protocol only emits **`spawn`** when this is true; without **`spawn`**, auth input never started (silent “no movement” bug)
   - **`resolveBedrockVersion`** — 1.26.61 → library **1.26.60** (protocol 2225)
   - Local test: `HOST=127.0.0.1` `PORT=19132`, `PACKET_DEBUG=1` to see corrections
+- [x] **Essentials** — auto respawn (`lib/auto-respawn.js`), chat log (`lib/chat-log.js`), graceful Ctrl+C leave (`lib/shutdown.js`)
 
 ## In progress / ops
 
@@ -52,6 +53,9 @@ Minecraft Bedrock **AFK bot** (Nethernet BDS) → later **VPS / SaaS** for frien
 | `lib/http-nethernet-signalling.js` | BDS HTTP WebRTC join |
 | `lib/client-ready.js` | Loading screen + player initialized handshake |
 | `lib/world-sync.js` | Movement / damage sync (`player_auth_input`) |
+| `lib/auto-respawn.js` | Death → delayed respawn packets |
+| `lib/chat-log.js` | Console (+ optional file) chat logging |
+| `lib/shutdown.js` | SIGINT/SIGTERM graceful disconnect |
 | `lib/resolve-version.js` | Patch → minecraft-data version |
 | `lib/fetch-server-info.js` | `GET /v1/join` |
 | `lib/profiles-folder.js` | `AUTH_PROFILE` / `PROFILES_FOLDER` |

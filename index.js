@@ -1,7 +1,5 @@
 'use strict'
 
-const fs = require('fs')
-const path = require('path')
 const bedrock = require('bedrock-protocol')
 const { loadDotEnv } = require('./lib/load-env')
 const { fetchServerInfo } = require('./lib/fetch-server-info')
@@ -9,6 +7,9 @@ const { resolveBedrockVersion } = require('./lib/resolve-version')
 const { attachHttpNethernetSignalling } = require('./lib/http-nethernet-signalling')
 const { attachClientReadyHandshake } = require('./lib/client-ready')
 const { attachWorldSync } = require('./lib/world-sync')
+const { attachAutoRespawn } = require('./lib/auto-respawn')
+const { attachChatLog } = require('./lib/chat-log')
+const { attachGracefulShutdown } = require('./lib/shutdown')
 const { resolveProfilesFolder, ensureProfilesFolder } = require('./lib/profiles-folder')
 
 loadDotEnv()
@@ -130,6 +131,8 @@ async function connect () {
 
   attachClientReadyHandshake(client, { log })
   attachWorldSync(client, { log })
+  attachAutoRespawn(client, { log })
+  attachChatLog(client, { log, projectRoot: __dirname })
 
   if (transport === 'nethernet') {
     client.prependOnceListener('session', () => {
@@ -158,6 +161,13 @@ async function connect () {
   })
 }
 
+function clearReconnectTimer () {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer)
+    reconnectTimer = null
+  }
+}
+
 function scheduleReconnect (reason) {
   if (!reconnectMs || reconnectTimer) return
   log(`Reconnect in ${reconnectMs}ms (${reason})…`)
@@ -167,12 +177,11 @@ function scheduleReconnect (reason) {
   }, reconnectMs)
 }
 
-process.on('SIGINT', () => {
-  log('Shutting down…')
-  intentionalClose = true
-  if (reconnectTimer) clearTimeout(reconnectTimer)
-  if (client) client.close()
-  process.exit(0)
+attachGracefulShutdown({
+  getClient: () => client,
+  log,
+  setIntentionalClose: (v) => { intentionalClose = v },
+  clearReconnectTimer
 })
 
 connect().catch((err) => {
