@@ -1,6 +1,7 @@
 'use strict'
 
 const bedrock = require('bedrock-protocol')
+const JWT = require('jsonwebtoken')
 const { loadDotEnv } = require('./lib/load-env')
 const { fetchServerInfo } = require('./lib/fetch-server-info')
 const { resolveBedrockVersion } = require('./lib/resolve-version')
@@ -14,6 +15,9 @@ const { resolveProfilesFolder, ensureProfilesFolder } = require('./lib/profiles-
 const { createLogger } = require('./lib/logger')
 const { createReconnectPolicy } = require('./lib/reconnect-policy')
 const { createWatchdog } = require('./lib/watchdog')
+const { loadSkinData } = require('./lib/load-skin')
+const { attachSkinCapture } = require('./lib/skin-capture')
+const { attachSkinHotSwap, liveSoftReconnectEnabled } = require('./lib/skin-hot-swap')
 
 loadDotEnv()
 
@@ -77,10 +81,19 @@ function clearReconnectTimer () {
   }
 }
 
-function scheduleReconnect (reason) {
-  if (!reconnectPolicy.baseMs || reconnectTimer) return
-  const delay = reconnectPolicy.nextDelayMs()
-  reconnectPolicy.recordReconnectScheduled()
+function scheduleReconnect (reason, { delayMs } = {}) {
+  if (reconnectTimer) return
+
+  const isSkinLive = reason === 'skin-live'
+  if (!isSkinLive && !reconnectPolicy.baseMs) return
+
+  const delay =
+    delayMs ??
+    (isSkinLive
+      ? Number(process.env.SKIN_LIVE_RECONNECT_MS || 1000)
+      : reconnectPolicy.nextDelayMs())
+
+  if (!isSkinLive) reconnectPolicy.recordReconnectScheduled()
   log(`Reconnect in ${delay}ms (${reason})…`)
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null
@@ -145,6 +158,18 @@ async function connect () {
   }
 
   log(`Auth cache: ${profilesFolder}`)
+
+  let skinData
+  try {
+    skinData = loadSkinData(__dirname, { log })
+  } catch (err) {
+    log('Skin error:', err.message)
+    process.exit(1)
+  }
+  if (!skinData) {
+    log('No data/skins/<profile>.json — login uses library default skin (often Steve-like). See .env.example SKIN_*')
+  }
+
   log(`Connecting to ${host}:${port} as ${username} (transport=${transport}, offline=${offline})…`)
 
   const clientOptions = {
@@ -160,7 +185,8 @@ async function connect () {
     onMsaCode,
     conLog: (msg) => log('[bedrock]', msg),
     autoInitPlayer: true,
-    batchingInterval: Number(process.env.BATCHING_INTERVAL_MS || 10) || 10
+    batchingInterval: Number(process.env.BATCHING_INTERVAL_MS || 10) || 10,
+    skinData: skinData || undefined
   }
 
   if (transport === 'nethernet') {
@@ -175,12 +201,38 @@ async function connect () {
 
   client = bedrock.createClient(clientOptions)
 
+  const origUserChain = client.createClientUserChain.bind(client)
+  client.createClientUserChain = (privateKey) => {
+    try {
+      const refreshed = loadSkinData(__dirname, { log: () => {} })
+      if (refreshed) client.options.skinData = refreshed
+    } catch (_) { /* keep previous */ }
+    origUserChain(privateKey)
+    if (process.env.SKIN_LOG_LOGIN === '1' && client.clientUserChain) {
+      const d = JWT.decode(client.clientUserChain)
+      log(`Login JWT skin: SkinId=${String(d?.SkinId || '').slice(0, 52)}… Override=${d?.OverrideSkin} Trusted=${d?.TrustedSkin}`)
+    }
+  }
+
   const syncOpts = { log, onActivity: touchActivity }
 
   attachClientReadyHandshake(client, syncOpts)
   attachWorldSync(client, syncOpts)
   attachAutoRespawn(client, syncOpts)
   attachChatLog(client, { log, projectRoot: __dirname })
+  attachSkinCapture(client, { log, projectRoot: __dirname })
+  attachSkinHotSwap(client, {
+    log,
+    projectRoot: __dirname,
+    profile: process.env.AUTH_PROFILE || username,
+    onLiveSkinApplied ({ reason, captureKey }) {
+      if (!liveSoftReconnectEnabled()) return
+      if (!['chat', 'swap.signal', 'queued'].includes(reason)) return
+      const delay = Number(process.env.SKIN_LIVE_RECONNECT_DELAY_MS || 600)
+      log(`Skin "${captureKey}" — disconnect in ${delay}ms, then fast reconnect (SKIN_LIVE_RECONNECT_MS)`)
+      setTimeout(() => forceReconnect('skin-live'), delay)
+    }
+  })
 
   if (transport === 'nethernet') {
     client.prependOnceListener('session', () => {

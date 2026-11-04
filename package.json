@@ -18,6 +18,13 @@
     "docker:logs": "docker compose logs -f --tail=100",
     "docker:down": "docker compose down",
     "deploy:bonk": "bash scripts/deploy-docker.sh bonk",
+    "skin:import": "node scripts/skin-import-jwt.js",
+    "skin:from-packet": "node scripts/skin-from-packet.js",
+    "skin:dump-sent": "node scripts/skin-dump-sent.js",
+    "skin:list": "node scripts/skin-list.js",
+    "skin:use": "node scripts/skin-use.js",
+    "skin:pick": "node scripts/skin-pick.js",
+    "skin:live": "node scripts/skin-live.js",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "dependencies": {
