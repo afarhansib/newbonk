@@ -11,8 +11,14 @@ const { attachAutoRespawn } = require('./lib/auto-respawn')
 const { attachChatLog } = require('./lib/chat-log')
 const { attachGracefulShutdown } = require('./lib/shutdown')
 const { resolveProfilesFolder, ensureProfilesFolder } = require('./lib/profiles-folder')
+const { createLogger } = require('./lib/logger')
+const { createReconnectPolicy } = require('./lib/reconnect-policy')
+const { createWatchdog } = require('./lib/watchdog')
 
 loadDotEnv()
+
+const { log, alert, close: closeLog } = createLogger(__dirname)
+const reconnectPolicy = createReconnectPolicy()
 
 const host = process.env.HOST || '127.0.0.1'
 const port = Number(process.env.PORT || 19214)
@@ -23,7 +29,6 @@ const transport = (process.env.TRANSPORT || 'nethernet').toLowerCase()
 const pingTimeout = Number(process.env.PING_TIMEOUT || 10000)
 const connectTimeout = Number(process.env.CONNECT_TIMEOUT || 20000)
 const raknetBackend = process.env.RAKNET_BACKEND || 'raknet-native'
-const reconnectMs = Number(process.env.RECONNECT_MS || 15000)
 
 let profilesFolder
 try {
@@ -43,10 +48,6 @@ if (offline && transport === 'nethernet') {
   process.exit(1)
 }
 
-function log (...args) {
-  console.log(new Date().toISOString(), ...args)
-}
-
 function onMsaCode (data) {
   log('Microsoft sign-in required (first run or expired token):')
   log(data.message)
@@ -57,6 +58,49 @@ function onMsaCode (data) {
 let client
 let reconnectTimer
 let intentionalClose = false
+let suppressReconnect = false
+let sessionWatchdog = null
+
+const watchdog = createWatchdog({
+  log,
+  onStale: (reason) => forceReconnect(reason)
+})
+
+function touchActivity () {
+  watchdog.touch()
+}
+
+function clearReconnectTimer () {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer)
+    reconnectTimer = null
+  }
+}
+
+function scheduleReconnect (reason) {
+  if (!reconnectPolicy.baseMs || reconnectTimer) return
+  const delay = reconnectPolicy.nextDelayMs()
+  reconnectPolicy.recordReconnectScheduled()
+  log(`Reconnect in ${delay}ms (${reason})…`)
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null
+    connect().catch((err) => log('Reconnect failed:', err.message))
+  }, delay)
+}
+
+function forceReconnect (reason) {
+  if (intentionalClose) return
+  clearReconnectTimer()
+  sessionWatchdog?.stop()
+  sessionWatchdog = null
+  if (client) {
+    intentionalClose = true
+    try { client.close() } catch { /* ignore */ }
+    intentionalClose = false
+    client = null
+  }
+  scheduleReconnect(reason)
+}
 
 async function connect () {
   if (client) {
@@ -66,6 +110,9 @@ async function connect () {
     client = null
   }
 
+  sessionWatchdog?.stop()
+  sessionWatchdog = null
+
   const joinBase = `http://${host}:${port}`
   let serverInfo
 
@@ -74,6 +121,7 @@ async function connect () {
       serverInfo = await fetchServerInfo(host, port)
       if (!version) version = serverInfo.version
       log(`Server ${serverInfo.name} — Bedrock ${serverInfo.version} (protocol ${serverInfo.protocol}), ${serverInfo.players}/${serverInfo.maxPlayers} online`)
+      touchActivity()
     } catch (err) {
       log('Could not GET /v1/join:', err.message)
       if (!version) {
@@ -111,8 +159,6 @@ async function connect () {
     profilesFolder,
     onMsaCode,
     conLog: (msg) => log('[bedrock]', msg),
-    // Must stay true or bedrock-protocol never emits `spawn` (see client.js onPlayStatus).
-    // lib/client-ready.js still sends loading_screen + early init on start_game.
     autoInitPlayer: true,
     batchingInterval: Number(process.env.BATCHING_INTERVAL_MS || 10) || 10
   }
@@ -129,9 +175,11 @@ async function connect () {
 
   client = bedrock.createClient(clientOptions)
 
-  attachClientReadyHandshake(client, { log })
-  attachWorldSync(client, { log })
-  attachAutoRespawn(client, { log })
+  const syncOpts = { log, onActivity: touchActivity }
+
+  attachClientReadyHandshake(client, syncOpts)
+  attachWorldSync(client, syncOpts)
+  attachAutoRespawn(client, syncOpts)
   attachChatLog(client, { log, projectRoot: __dirname })
 
   if (transport === 'nethernet') {
@@ -140,14 +188,45 @@ async function connect () {
     })
   }
 
-  client.on('connect_allowed', () => log('Ready to open game connection'))
-  client.on('join', () => log('Joined — in game (AFK)'))
-  client.on('spawn', () => log('Spawned in world'))
-  client.on('heartbeat', () => { /* keep-alive OK */ })
+  client.on('connect_allowed', () => {
+    log('Ready to open game connection')
+    touchActivity()
+  })
+
+  client.on('join', () => {
+    log('Joined — in game (AFK)')
+    touchActivity()
+  })
+
+  client.on('spawn', () => {
+    log('Spawned in world')
+    reconnectPolicy.resetAttempts()
+    touchActivity()
+    sessionWatchdog = watchdog
+    watchdog.start()
+  })
+
+  client.on('heartbeat', () => {
+    touchActivity()
+  })
+
+  client.on('text', () => {
+    touchActivity()
+  })
 
   client.on('kick', (packet) => {
-    log('Kicked:', packet.message || packet)
-    scheduleReconnect('kick')
+    const reason = packet.reason || packet.message || packet
+    log('Kicked:', reason)
+    sessionWatchdog?.stop()
+    sessionWatchdog = null
+
+    const decision = reconnectPolicy.shouldReconnectAfterKick(packet)
+    if (!decision.ok) {
+      alert(decision.message)
+      suppressReconnect = true
+      return
+    }
+    scheduleReconnect(`kick:${packet.reason || 'unknown'}`)
   })
 
   client.on('error', (err) => {
@@ -156,32 +235,27 @@ async function connect () {
 
   client.on('close', () => {
     log('Connection closed')
+    sessionWatchdog?.stop()
+    sessionWatchdog = null
     client = null
+    if (suppressReconnect) {
+      suppressReconnect = false
+      log('Auto-reconnect suppressed for this disconnect')
+      return
+    }
     if (!intentionalClose) scheduleReconnect('close')
   })
-}
-
-function clearReconnectTimer () {
-  if (reconnectTimer) {
-    clearTimeout(reconnectTimer)
-    reconnectTimer = null
-  }
-}
-
-function scheduleReconnect (reason) {
-  if (!reconnectMs || reconnectTimer) return
-  log(`Reconnect in ${reconnectMs}ms (${reason})…`)
-  reconnectTimer = setTimeout(() => {
-    reconnectTimer = null
-    connect().catch((err) => log('Reconnect failed:', err.message))
-  }, reconnectMs)
 }
 
 attachGracefulShutdown({
   getClient: () => client,
   log,
   setIntentionalClose: (v) => { intentionalClose = v },
-  clearReconnectTimer
+  clearReconnectTimer,
+  onShutdown: () => {
+    watchdog.stop()
+    closeLog()
+  }
 })
 
 connect().catch((err) => {

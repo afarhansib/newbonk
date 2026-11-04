@@ -78,7 +78,8 @@ ssh bonk 'cd /root/newbonk && docker compose logs -f --tail=50'
 3. **`USERNAME`** is cache label; in-game name = Microsoft account used at device-code login.
 4. Agent **`timeout`** on live server disconnects players — use bare `npm start` / Docker for real AFK.
 5. **`autoInitPlayer: false`** + custom init → **`spawn` never fires** → no `player_auth_input` (damage can work; body stays still).
-6. **`server_id_conflict`** — same Xbox account connected twice (bot + real client); kick one session.
+6. **`server_id_conflict`** — same Xbox account connected twice (bot + real client); bot skips auto-reconnect by default.
+7. **`WATCHDOG_MS`** — stale session reconnect; touches on tick_sync, heartbeat, movement, chat, death.
 
 ## Changelog
 
