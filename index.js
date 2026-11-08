@@ -10,6 +10,7 @@ const { attachClientReadyHandshake } = require('./lib/client-ready')
 const { attachWorldSync } = require('./lib/world-sync')
 const { attachAutoRespawn } = require('./lib/auto-respawn')
 const { attachChatLog } = require('./lib/chat-log')
+const { attachChatCommands } = require('./lib/chat-commands')
 const { attachGracefulShutdown } = require('./lib/shutdown')
 const { resolveProfilesFolder, ensureProfilesFolder } = require('./lib/profiles-folder')
 const { createLogger } = require('./lib/logger')
@@ -217,7 +218,8 @@ async function connect () {
   const syncOpts = { log, onActivity: touchActivity }
 
   attachClientReadyHandshake(client, syncOpts)
-  attachWorldSync(client, syncOpts)
+  const movement = attachWorldSync(client, syncOpts)
+  attachChatCommands(client, { log, movement })
   attachAutoRespawn(client, syncOpts)
   attachChatLog(client, { log, projectRoot: __dirname })
   attachSkinCapture(client, { log, projectRoot: __dirname })
