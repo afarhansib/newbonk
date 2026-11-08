@@ -9,6 +9,7 @@ echo "→ Syncing to ${REMOTE}:${DEST}"
 rsync -avz --delete \
   --exclude 'node_modules' \
   --exclude '.git' \
+  --exclude 'bedrock-server-*' \
   "${ROOT}/" "${REMOTE}:${DEST}/"
 
 echo "→ Building and starting Docker on ${REMOTE}"
