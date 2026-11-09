@@ -64,6 +64,7 @@ function showApp () {
   lock.hidden = true
   app.hidden = false
   resizeMap()
+  loadGlyphs()
 }
 
 async function unlock () {
@@ -111,7 +112,10 @@ function setScreen (name) {
     else button.removeAttribute('aria-current')
   }
   if (name === 'map') requestAnimationFrame(resizeMap)
-  if (name === 'chat') scrollChat()
+  if (name === 'chat') {
+    loadGlyphs().then(() => render())
+    scrollChat()
+  }
 }
 
 for (const button of document.querySelectorAll('button[data-screen]')) {
@@ -142,6 +146,7 @@ function sourceLabel (player) {
 
 function render () {
   if (!state) return
+  applyGlyphPages(state.glyphs)
   botName.textContent = text(state.username, 'newbonk')
   worldName.textContent = text(state.worldName, 'Not in a world')
 
@@ -205,6 +210,247 @@ function renderPlayers () {
   }
 }
 
+let glyphPages = new Map()
+let glyphKey = ''
+let glyphSheets = new Map()
+
+function applyGlyphPages (pages) {
+  const list = pages || []
+  const key = list.map((page) => page.page + ':' + page.columns + 'x' + page.rows).join(',')
+  if (key === glyphKey) return
+  glyphKey = key
+  glyphPages = new Map()
+  glyphSheets = new Map()
+  for (const page of list) {
+    const id = String(page.page).toUpperCase()
+    glyphPages.set(id, page)
+    loadGlyphSheet(id, page)
+  }
+}
+
+function glyphUrl (page) {
+  const entry = glyphPages.get(page)
+  if (!entry) return ''
+  if (!token) return entry.url
+  const join = entry.url.includes('?') ? '&' : '?'
+  return entry.url + join + 'token=' + encodeURIComponent(token)
+}
+
+async function loadGlyphs () {
+  const query = token ? '?token=' + encodeURIComponent(token) : ''
+  try {
+    const res = await fetch('/api/glyphs' + query, { cache: 'no-store' })
+    if (!res.ok) return
+    const data = await res.json()
+    applyGlyphPages(data.pages || [])
+  } catch {
+    glyphPages = new Map()
+    glyphSheets = new Map()
+    glyphKey = ''
+  }
+}
+
+function loadGlyphSheet (page, entry) {
+  const url = glyphUrl(page)
+  if (!url) return
+  const job = { url, cells: null }
+  glyphSheets.set(page, job)
+  const image = new Image()
+  image.onload = () => {
+    if (glyphSheets.get(page) !== job) return
+    job.cells = sliceGlyphSheet(image, entry.columns || 16, entry.rows || 16)
+    if (state) renderChat()
+  }
+  image.onerror = () => {
+    if (glyphSheets.get(page) !== job) return
+    job.cells = []
+    if (state) renderChat()
+  }
+  image.src = url
+}
+
+// Minecraft draws a 16px-tall band from the middle of each cell, however large
+// that cell is, then drops the transparent columns on either side.
+function sliceGlyphSheet (image, columns, rows) {
+  const cellW = Math.floor(image.width / columns)
+  const cellH = Math.floor(image.height / rows)
+  if (!cellW || !cellH) return []
+  const sheet = document.createElement('canvas')
+  sheet.width = image.width
+  sheet.height = image.height
+  const ctx = sheet.getContext('2d', { willReadFrequently: true })
+  ctx.drawImage(image, 0, 0)
+  const pixels = ctx.getImageData(0, 0, image.width, image.height).data
+  const band = Math.min(16, cellH)
+  const bandTop = Math.floor((cellH - band) / 2)
+  const glyphs = []
+  for (let index = 0; index < columns * rows; index++) {
+    const column = index % columns
+    const row = Math.floor(index / columns)
+    const x0 = column * cellW
+    const y0 = row * cellH + bandTop
+    let left = -1
+    let right = -1
+    for (let x = 0; x < cellW; x++) {
+      let ink = false
+      for (let y = 0; y < band; y++) {
+        const alpha = pixels[((y0 + y) * image.width + (x0 + x)) * 4 + 3]
+        if (alpha > 0) {
+          ink = true
+          break
+        }
+      }
+      if (!ink) continue
+      if (left < 0) left = x
+      right = x
+    }
+    if (left < 0) {
+      glyphs.push(null)
+      continue
+    }
+    const width = right - left + 1
+    const glyph = document.createElement('canvas')
+    glyph.width = width
+    glyph.height = band
+    glyph.getContext('2d').drawImage(sheet, x0 + left, y0, width, band, 0, 0, width, band)
+    glyphs.push({ url: glyph.toDataURL(), width, height: band })
+  }
+  return glyphs
+}
+
+// The sheet crop stays 16 source pixels tall. Chat draws it larger than that.
+const GLYPH_SCALE = 2
+const GLYPH_PX = 16 * GLYPH_SCALE
+document.documentElement.style.setProperty('--chat-row', GLYPH_PX + 'px')
+
+function appendChatRun (parent, text, style) {
+  if (!text) return
+  const run = document.createElement('span')
+  if (style.magic) {
+    run.textContent = scramble(text)
+    run.className = 'mc-magic'
+  } else {
+    run.textContent = text
+  }
+  if (style.color) {
+    run.style.color = style.color
+    run.classList.add('mc-color')
+  }
+  if (style.bold) run.classList.add('mc-bold')
+  if (style.italic) run.classList.add('mc-italic')
+  const lines = []
+  if (style.underline) lines.push('underline')
+  if (style.strike) lines.push('line-through')
+  if (lines.length) run.style.textDecoration = lines.join(' ')
+  parent.append(run)
+}
+
+const MC_COLORS = {
+  0: '#000000', 1: '#0000aa', 2: '#00aa00', 3: '#00aaaa',
+  4: '#aa0000', 5: '#aa00aa', 6: '#ffaa00', 7: '#aaaaaa',
+  8: '#555555', 9: '#5555ff', a: '#55ff55', b: '#55ffff',
+  c: '#ff5555', d: '#ff55ff', e: '#ffff55', f: '#ffffff'
+}
+
+function blankStyle () {
+  return { color: '', bold: false, italic: false, underline: false, strike: false, magic: false }
+}
+
+function scramble (text) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+  let out = ''
+  for (const ch of text) {
+    if (ch === ' ' || ch === '\n') out += ch
+    else out += alphabet[Math.floor(Math.random() * alphabet.length)]
+  }
+  return out
+}
+
+function readMcHex (text, start) {
+  let hex = ''
+  let i = start
+  for (let n = 0; n < 6; n++) {
+    if (text[i] !== '§' || !/[0-9a-f]/i.test(text[i + 1] || '')) return null
+    hex += text[i + 1]
+    i += 2
+  }
+  return { hex, end: i }
+}
+
+function appendChatText (parent, text) {
+  let style = blankStyle()
+  let buf = ''
+  let i = 0
+  const flush = () => {
+    if (!buf) return
+    appendChatRun(parent, buf, style)
+    buf = ''
+  }
+  while (i < text.length) {
+    if (text[i] === '§' && i + 1 < text.length) {
+      const code = text[i + 1].toLowerCase()
+      if (code === 'x') {
+        const hex = readMcHex(text, i + 2)
+        if (hex) {
+          flush()
+          style = { ...blankStyle(), color: '#' + hex.hex }
+          i = hex.end
+          continue
+        }
+      }
+      if (code === '#' && /^[0-9a-f]{6}$/i.test(text.slice(i + 2, i + 8))) {
+        flush()
+        style = { ...blankStyle(), color: '#' + text.slice(i + 2, i + 8) }
+        i += 8
+        continue
+      }
+      if (MC_COLORS[code] || 'klmnor'.includes(code)) {
+        flush()
+        if (MC_COLORS[code]) style = { ...blankStyle(), color: MC_COLORS[code] }
+        else if (code === 'r') style = blankStyle()
+        else if (code === 'l') style = { ...style, bold: true }
+        else if (code === 'o') style = { ...style, italic: true }
+        else if (code === 'n') style = { ...style, underline: true }
+        else if (code === 'm') style = { ...style, strike: true }
+        else style = { ...style, magic: true }
+        i += 2
+        continue
+      }
+    }
+    const cp = text.codePointAt(i)
+    if (cp >= 0xE000 && cp <= 0xF8FF) {
+      flush()
+      appendGlyph(parent, cp)
+      i += cp > 0xFFFF ? 2 : 1
+      continue
+    }
+    buf += text[i]
+    i++
+  }
+  flush()
+}
+
+function appendGlyph (parent, code) {
+  const page = (code >> 8).toString(16).toUpperCase().padStart(2, '0')
+  const cell = code & 0xff
+  const sheet = glyphSheets.get(page)
+  const glyph = sheet && sheet.cells ? sheet.cells[cell] : null
+  if (glyph) {
+    const mark = document.createElement('img')
+    mark.className = 'glyph'
+    mark.alt = ''
+    mark.draggable = false
+    mark.title = 'U+' + code.toString(16).toUpperCase().padStart(4, '0')
+    mark.src = glyph.url
+    mark.width = glyph.width * GLYPH_SCALE
+    mark.height = GLYPH_PX
+    parent.append(mark)
+    return
+  }
+  if (!glyphPages.has(page) && !(sheet && sheet.cells)) {
+    appendChatRun(parent, String.fromCodePoint(code), blankStyle())
+  }
+}
 function renderChat () {
   const lines = state.chat || []
   chatEmpty.hidden = lines.length > 0
@@ -213,17 +459,12 @@ function renderChat () {
   chatLog.replaceChildren()
   for (const line of lines) {
     const item = document.createElement('li')
-    const top = document.createElement('div')
-    top.className = 'chat-top'
-    const kind = document.createElement('span')
-    kind.textContent = line.type || 'chat'
+    const body = document.createElement('p')
+    appendChatText(body, line.text)
     const time = document.createElement('time')
     time.dateTime = line.at
     time.textContent = formatTime(line.at)
-    top.append(kind, time)
-    const body = document.createElement('p')
-    body.textContent = line.text
-    item.append(top, body)
+    item.append(body, time)
     chatLog.append(item)
   }
   if (stick) scrollChat()
@@ -237,7 +478,7 @@ function scrollChat () {
 function formatTime (iso) {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return ''
-  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 }
 
 function cssColor (name, fallback) {

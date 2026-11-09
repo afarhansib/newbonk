@@ -15,12 +15,16 @@
  *   raknet legacy RakNet on UDP LISTEN_PORT
  *
  * Env (in addition to .env):
- *   SNIFF_HOST / SNIFF_PORT      upstream BDS (default 127.0.0.1:19132)
- *   SNIFF_TRANSPORT              upstream transport: nethernet | raknet (default nethernet)
+ *   SNIFF_HOST / SNIFF_PORT      upstream server (default: HOST / PORT from .env)
+ *   SNIFF_TRANSPORT              upstream transport (default: TRANSPORT from .env, else nethernet)
  *   LISTEN_MODE                  http | lan | raknet (default http)
  *   LISTEN_HOST / LISTEN_PORT    relay bind address (default 0.0.0.0:19140)
  *   SNIFF_PROFILE                MSA token cache under data/profiles/<name> (default relay)
  *   SNIFF_ALL=1                  also log every other packet name (no params)
+ *
+ * Resource-pack packets are always logged. The client's original
+ * resource_pack_client_response bytes are forwarded unchanged and written out,
+ * so the capture is the real client's packet rather than a re-encoded one.
  */
 
 const crypto = require('crypto')
@@ -28,6 +32,7 @@ const fs = require('fs')
 const http = require('http')
 const path = require('path')
 const { Relay } = require('bedrock-protocol')
+const { varint: [readVarInt] } = require('protodef').types
 const { NethernetServer } = require('bedrock-protocol/src/nethernet')
 const { SignalStructure, SignalType } = require('nethernet')
 const { attachIdentity } = require('nethernet/src/identity')
@@ -40,9 +45,9 @@ const { attachHttpNethernetSignalling, waitForIce } = require('../lib/http-nethe
 loadDotEnv()
 
 const projectRoot = path.join(__dirname, '..')
-const upHost = process.env.SNIFF_HOST || '127.0.0.1'
-const upPort = Number(process.env.SNIFF_PORT || 19132)
-const upTransport = (process.env.SNIFF_TRANSPORT || 'nethernet').toLowerCase()
+const upHost = process.env.SNIFF_HOST || process.env.HOST || '127.0.0.1'
+const upPort = Number(process.env.SNIFF_PORT || process.env.PORT || 19132)
+const upTransport = (process.env.SNIFF_TRANSPORT || process.env.TRANSPORT || 'nethernet').toLowerCase()
 const listenMode = (process.env.LISTEN_MODE || 'http').toLowerCase()
 const listenHost = process.env.LISTEN_HOST || '0.0.0.0'
 const listenPort = Number(process.env.LISTEN_PORT || 19140)
@@ -75,7 +80,107 @@ const NOISY = new Set([
   'update_subchunk_blocks', 'client_cache_blob_status', 'client_cache_miss_response'
 ])
 
+const PACK_BY_ID = new Map([
+  [0x06, 'resource_packs_info'],
+  [0x07, 'resource_pack_stack'],
+  [0x08, 'resource_pack_client_response'],
+  [0x52, 'resource_pack_data_info'],
+  [0x53, 'resource_pack_chunk_data'],
+  [0x54, 'resource_pack_chunk_request'],
+  [0x154, 'resource_packs_ready_for_validation']
+])
+const PACK_NAMES = new Set(PACK_BY_ID.values())
+
 const villagers = new Map() // runtime id (string) -> entity_type
+
+function packetId (packet) {
+  try { return readVarInt(packet, 0).value } catch { return null }
+}
+
+function hexOf (packet, limit) {
+  const hex = packet.subarray(0, limit).toString('hex')
+  return packet.length > limit ? `${hex}… (${packet.length} bytes)` : hex
+}
+
+/** Read the response the way a varint-then-string layout would, without trusting the schema. */
+function walkClientResponse (packet) {
+  let offset = readVarInt(packet, 0).size
+  const lines = []
+  const takeVarint = () => {
+    const part = readVarInt(packet, offset)
+    offset += part.size
+    return part.value
+  }
+  const takeString = () => {
+    const length = takeVarint()
+    const text = packet.subarray(offset, offset + length).toString('utf8')
+    offset += length
+    return text
+  }
+  lines.push(`varint ${takeVarint()}`)
+  lines.push(`string ${JSON.stringify(takeString())}`)
+  if (offset < packet.length) {
+    const count = takeVarint()
+    lines.push(`varint ${count}`)
+    for (let i = 0; i < count && i < 32 && offset < packet.length; i++) {
+      lines.push(`string ${JSON.stringify(takeString())}`)
+    }
+  }
+  if (offset !== packet.length) lines.push(`${packet.length - offset} byte(s) unread`)
+  return lines
+}
+
+function printPack (dir, name, params) {
+  if (name === 'resource_packs_info') {
+    const packs = params.texture_packs || []
+    console.log(`  ${packs.length} pack(s), must_accept=${params.must_accept}`)
+    for (const pack of packs) {
+      console.log(`  ${pack.uuid}_${pack.version} size=${pack.size} key=${pack.content_key ? 'yes' : 'no'} url=${pack.cdn_url || 'none'}`)
+    }
+    return
+  }
+  if (name === 'resource_pack_client_response') {
+    console.log(`  parsed status=${params.response_status} name=${JSON.stringify(params.response_status_name)} ids=${JSON.stringify(params.resourcepackids || [])}`)
+    return
+  }
+  if (name === 'resource_pack_stack') {
+    const packs = params.resource_packs || []
+    console.log(`  stack ${packs.length} pack(s) game=${JSON.stringify(params.game_version)}`)
+    return
+  }
+  if (name === 'resource_pack_data_info') {
+    console.log(`  data info ${params.pack_id} chunks=${params.chunk_count} max=${params.max_chunk_size} size=${params.size} type=${params.pack_type}`)
+    return
+  }
+  if (name === 'resource_pack_chunk_data') {
+    const bytes = params.payload?.length ?? params.payload?.data?.length
+    console.log(`  chunk ${params.pack_id} #${params.chunk_index} ${bytes ?? '?'} bytes`)
+    return
+  }
+  if (name === 'resource_pack_chunk_request') {
+    console.log(`  request ${params.pack_id} #${params.chunk_index}`)
+  }
+}
+
+function onPackWire (dir, packet) {
+  const name = PACK_BY_ID.get(packetId(packet))
+  if (!name) return false
+  console.log(`${ts()} ${dir} ${name} (${packet.length} bytes)`)
+  if (name === 'resource_pack_chunk_data') {
+    record(dir, name, { bytes: packet.length, head: hexOf(packet, 48) })
+    return true
+  }
+  console.log(`  wire ${hexOf(packet, name === 'resource_pack_client_response' ? packet.length : 600)}`)
+  if (name === 'resource_pack_client_response') {
+    try {
+      for (const line of walkClientResponse(packet)) console.log(`  walk ${line}`)
+    } catch (err) {
+      console.log(`  walk stopped: ${err.message}`)
+    }
+  }
+  record(dir, name, { hex: packet.toString('hex') })
+  return true
+}
 
 function jsonReplacer (key, value) {
   if (typeof value === 'bigint') return value.toString()
@@ -135,6 +240,12 @@ function hasPlayerAction (params) {
 }
 
 function onClientbound ({ name, params }) {
+  if (PACK_NAMES.has(name)) {
+    printPack('S->C', name, params)
+    if (name !== 'resource_pack_chunk_data') record('S->C', name, params)
+    return
+  }
+
   if (name === 'add_entity' && /villager/.test(params.entity_type)) {
     villagers.set(String(params.runtime_id), params.entity_type)
     console.log(`${ts()} S->C add_entity ${params.entity_type} runtime=${params.runtime_id} unique=${params.unique_id}`)
@@ -171,6 +282,12 @@ function onClientbound ({ name, params }) {
 }
 
 function onServerbound ({ name, params }) {
+  if (PACK_NAMES.has(name)) {
+    printPack('C->S', name, params)
+    record('C->S', name, params)
+    return
+  }
+
   if (name === 'player_auth_input') {
     if (hasPlayerAction(params)) {
       console.log(`${ts()} C->S player_auth_input (block_action / transaction / item_stack_request)`)
@@ -366,6 +483,33 @@ async function main () {
 
   relay.on('connect', (player) => {
     console.log(`${ts()} Client connected to relay`)
+    const readUpstream = player.readUpstream
+    const readPacket = player.readPacket
+    player.readUpstream = function (packet) {
+      onPackWire('S->C', packet)
+      return readUpstream.call(this, packet)
+    }
+    player.readPacket = function (packet) {
+      // Keep the client's original response bytes. Re-encoding them with the
+      // library schema would hide the layout we are trying to capture.
+      if (this.startRelaying && PACK_BY_ID.has(packetId(packet))) {
+        onPackWire('C->S', packet)
+        try {
+          const des = this.server.deserializer.parsePacketBuffer(packet)
+          onServerbound(des.data)
+        } catch (err) {
+          console.log(`  library parse failed: ${err.message}`)
+        }
+        if (this.upstream) {
+          this.flushUpQueue()
+          this.upstream.sendBuffer(packet)
+        } else {
+          this.upQ.push(packet)
+        }
+        return
+      }
+      return readPacket.call(this, packet)
+    }
     player.on('clientbound', onClientbound)
     player.on('serverbound', onServerbound)
     player.on('close', () => console.log(`${ts()} Client left relay`))
@@ -381,6 +525,9 @@ async function main () {
   }[listenMode]
   console.log(`Relay (Bedrock ${version}) listening on ${listenAddr} -> ${upTransport}://${upHost}:${upPort}`)
   console.log(`Logging to ${path.relative(projectRoot, outFile)}`)
+  console.log('Add that address in Minecraft and join with a real client.')
+  console.log('Use a different account from the bot. The bot is already on this server.')
+  console.log('If this terminal prints a Microsoft sign-in code, finish that, then join again.')
 
   process.on('SIGINT', () => {
     console.log('\nClosing relay…')

@@ -1,5 +1,6 @@
 'use strict'
 
+const path = require('path')
 const bedrock = require('bedrock-protocol')
 const JWT = require('jsonwebtoken')
 const { loadDotEnv } = require('./lib/load-env')
@@ -19,6 +20,7 @@ const { createWatchdog } = require('./lib/watchdog')
 const { loadSkinData } = require('./lib/load-skin')
 const { attachSkinCapture } = require('./lib/skin-capture')
 const { attachSkinHotSwap, liveSoftReconnectEnabled } = require('./lib/skin-hot-swap')
+const { attachResourcePackDownload } = require('./lib/resource-pack-download')
 const { createDashboardState } = require('./lib/dashboard-state')
 const { startDashboard } = require('./lib/dashboard-server')
 
@@ -209,6 +211,15 @@ async function connect () {
   }
 
   client = bedrock.createClient(clientOptions)
+  attachResourcePackDownload(client, {
+    log,
+    directory: path.join(__dirname, 'data', 'resource-packs'),
+    onPacks (zips) {
+      dashboardServer?.glyphs?.setServerPacks(zips)
+      const pages = dashboardServer?.glyphs?.list()?.map((page) => page.page) || []
+      log(`Glyph pages from resource packs: ${pages.join(', ') || 'none'}`)
+    }
+  })
 
   const origUserChain = client.createClientUserChain.bind(client)
   client.createClientUserChain = (privateKey) => {
