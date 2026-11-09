@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#101510">
+  <meta name="robots" content="noindex">
+  <title>newbonk</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="lock" class="lock" hidden>
+    <form id="lock-form" class="lock-card">
+      <p class="eyebrow">newbonk</p>
+      <h1>Unlock dashboard</h1>
+      <p class="muted">This panel needs the token from <span class="mono">DASHBOARD_TOKEN</span>.</p>
+      <label class="field">
+        <span>Token</span>
+        <input id="token" name="token" type="password" autocomplete="current-password" required>
+      </label>
+      <p id="lock-error" class="lock-error" hidden>That token was refused.</p>
+      <button class="filled" type="submit">Continue</button>
+    </form>
+  </div>
+
+  <div id="app" class="app" hidden>
+    <header class="top-app-bar">
+      <div class="titles">
+        <p class="eyebrow" id="bot-name">newbonk</p>
+        <h1 id="world-name">Not in a world</h1>
+      </div>
+      <span id="status-chip" class="chip">Offline</span>
+    </header>
+
+    <div class="body">
+      <nav class="nav-rail" aria-label="Sections">
+        <button type="button" class="rail-btn" data-screen="status" aria-current="page">
+          <span class="indicator" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1z"/></svg>
+          </span>
+          <span>Status</span>
+        </button>
+        <button type="button" class="rail-btn" data-screen="map">
+          <span class="indicator" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M9 4.5 15 3l5 1.8V19.5L15 18l-6 1.5L4 17.7V3.8zM9 6.2v11.2l6-1.5V4.7z"/></svg>
+          </span>
+          <span>Map</span>
+        </button>
+        <button type="button" class="rail-btn" data-screen="chat">
+          <span class="indicator" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-4 3v-3H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></svg>
+          </span>
+          <span>Chat</span>
+        </button>
+      </nav>
+
+      <main>
+        <section id="screen-status" class="screen active" data-screen="status">
+          <div class="card-grid">
+            <article class="card hero">
+              <p class="card-label">You</p>
+              <p id="coords" class="coords">—</p>
+              <p id="pose-meta" class="muted">Waiting for spawn</p>
+              <div class="health">
+                <div class="health-track" aria-hidden="true"><div id="health-bar" class="health-fill"></div></div>
+                <p id="health-label" class="health-label">Health —</p>
+              </div>
+            </article>
+
+            <article class="card">
+              <p class="card-label">World</p>
+              <dl class="facts">
+                <div><dt>Dimension</dt><dd id="dimension">—</dd></div>
+                <div><dt>Game mode</dt><dd id="gamemode">—</dd></div>
+                <div><dt>Seed</dt><dd id="seed" class="mono">—</dd></div>
+                <div><dt>Server</dt><dd id="server" class="mono">—</dd></div>
+              </dl>
+            </article>
+          </div>
+
+          <article class="card">
+            <div class="card-head">
+              <p class="card-label">Players</p>
+              <p id="player-count" class="muted">0</p>
+            </div>
+            <ul id="player-list" class="people"></ul>
+            <p id="player-empty" class="empty">Nobody else is on the player list yet.</p>
+          </article>
+        </section>
+
+        <section id="screen-map" class="screen map-screen" data-screen="map">
+          <div id="map-stage" class="map-stage">
+            <canvas id="map"></canvas>
+            <div class="map-legend">
+              <span><i class="swatch near"></i>Near</span>
+              <span><i class="swatch far"></i>Far</span>
+              <span><i class="swatch hidden"></i>Hidden</span>
+            </div>
+            <div class="map-tools">
+              <button type="button" id="zoom-in" class="icon-btn" aria-label="Zoom in">
+                <svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
+              </button>
+              <button type="button" id="zoom-out" class="icon-btn" aria-label="Zoom out">
+                <svg viewBox="0 0 24 24"><path d="M5 11h14v2H5z"/></svg>
+              </button>
+              <button type="button" id="recenter" class="icon-btn" aria-label="Recenter on the bot">
+                <svg viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 .01 8.01A4 4 0 0 0 12 8zm8 3h-2.07A6.01 6.01 0 0 0 13 6.07V4h-2v2.07A6.01 6.01 0 0 0 6.07 11H4v2h2.07A6.01 6.01 0 0 0 11 17.93V20h2v-2.07A6.01 6.01 0 0 0 17.93 13H20z"/></svg>
+              </button>
+            </div>
+            <p id="map-chip" class="map-chip">Waiting for spawn</p>
+          </div>
+        </section>
+
+        <section id="screen-chat" class="screen" data-screen="chat">
+          <ol id="chat-log" class="chat"></ol>
+          <p id="chat-empty" class="empty">No chat yet.</p>
+        </section>
+      </main>
+    </div>
+
+    <nav class="nav-bar" aria-label="Sections">
+      <button type="button" data-screen="status" aria-current="page">
+        <span class="indicator" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1z"/></svg>
+        </span>
+        <span>Status</span>
+      </button>
+      <button type="button" data-screen="map">
+        <span class="indicator" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M9 4.5 15 3l5 1.8V19.5L15 18l-6 1.5L4 17.7V3.8zM9 6.2v11.2l6-1.5V4.7z"/></svg>
+        </span>
+        <span>Map</span>
+      </button>
+      <button type="button" data-screen="chat">
+        <span class="indicator" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-4 3v-3H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></svg>
+        </span>
+        <span>Chat</span>
+      </button>
+    </nav>
+  </div>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>

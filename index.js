@@ -19,6 +19,8 @@ const { createWatchdog } = require('./lib/watchdog')
 const { loadSkinData } = require('./lib/load-skin')
 const { attachSkinCapture } = require('./lib/skin-capture')
 const { attachSkinHotSwap, liveSoftReconnectEnabled } = require('./lib/skin-hot-swap')
+const { createDashboardState } = require('./lib/dashboard-state')
+const { startDashboard } = require('./lib/dashboard-server')
 
 loadDotEnv()
 
@@ -71,6 +73,9 @@ const watchdog = createWatchdog({
   onStale: (reason) => forceReconnect(reason)
 })
 
+const dashboard = createDashboardState({ username, host, port })
+const dashboardServer = startDashboard(dashboard, { log, projectRoot: __dirname })
+
 function touchActivity () {
   watchdog.touch()
 }
@@ -117,6 +122,7 @@ function forceReconnect (reason) {
 }
 
 async function connect () {
+  dashboard.setStatus('connecting')
   if (client) {
     intentionalClose = true
     try { client.close() } catch { /* ignore */ }
@@ -140,6 +146,7 @@ async function connect () {
       log('Could not GET /v1/join:', err.message)
       if (!version) {
         log('Set VERSION in .env (e.g. 1.26.60) or fix HTTP access to the game port.')
+        dashboard.setStatus('offline')
         scheduleReconnect('metadata')
         return
       }
@@ -154,6 +161,7 @@ async function connect () {
     version = resolved
   } catch (err) {
     log('Error:', err.message)
+    dashboard.setStatus('offline')
     scheduleReconnect('version')
     return
   }
@@ -219,6 +227,7 @@ async function connect () {
 
   attachClientReadyHandshake(client, syncOpts)
   const movement = attachWorldSync(client, syncOpts)
+  dashboard.attach(client, { movement, log })
   attachChatCommands(client, { log, movement })
   attachAutoRespawn(client, syncOpts)
   attachChatLog(client, { log, projectRoot: __dirname })
@@ -308,6 +317,7 @@ attachGracefulShutdown({
   clearReconnectTimer,
   onShutdown: () => {
     watchdog.stop()
+    dashboardServer?.close()
     closeLog()
   }
 })
