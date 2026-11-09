@@ -56,6 +56,10 @@ let biomeTile = null
 let biomeKey = ''
 let biomeTimer = 0
 let biomeRequest = 0
+let terrainTile = null
+let terrainKey = ''
+let terrainTimer = 0
+let terrainRequest = 0
 
 document.fonts.load('32px Habbo').then(() => { mapDirty = true })
 
@@ -717,6 +721,109 @@ function drawBiomes (ctx, self, blockPx) {
   )
 }
 
+const TERRAIN_CAP = 24
+
+function scheduleTerrain (bounds) {
+  if (!state || state.status === 'offline') return
+  let cx0 = Math.floor(bounds.left / 16)
+  let cz0 = Math.floor(bounds.top / 16)
+  let cx1 = Math.floor(bounds.right / 16)
+  let cz1 = Math.floor(bounds.bottom / 16)
+  if (cx1 - cx0 + 1 > TERRAIN_CAP) {
+    const mid = Math.floor((cx0 + cx1) / 2)
+    cx0 = mid - Math.floor(TERRAIN_CAP / 2)
+    cx1 = cx0 + TERRAIN_CAP - 1
+  }
+  if (cz1 - cz0 + 1 > TERRAIN_CAP) {
+    const mid = Math.floor((cz0 + cz1) / 2)
+    cz0 = mid - Math.floor(TERRAIN_CAP / 2)
+    cz1 = cz0 + TERRAIN_CAP - 1
+  }
+  const sx = cx1 - cx0 + 1
+  const sz = cz1 - cz0 + 1
+  const key = [state.terrainRev || 0, state.dimension || '', cx0, cz0, sx, sz].join(':')
+  if (key === terrainKey) return
+  terrainKey = key
+  clearTimeout(terrainTimer)
+  terrainTimer = setTimeout(() => {
+    requestTerrain({ key, cx: cx0, cz: cz0, sx, sz })
+  }, 200)
+}
+
+async function requestTerrain (job) {
+  const id = ++terrainRequest
+  const params = new URLSearchParams({
+    cx: String(job.cx),
+    cz: String(job.cz),
+    sx: String(job.sx),
+    sz: String(job.sz)
+  })
+  if (token) params.set('token', token)
+  try {
+    const res = await fetch('/api/terrain?' + params)
+    if (id !== terrainRequest || !res.ok) return
+    const buf = await res.arrayBuffer()
+    if (id !== terrainRequest || buf.byteLength < 16) return
+    const view = new DataView(buf)
+    const tile = {
+      cx: view.getInt32(0, true),
+      cz: view.getInt32(4, true),
+      sx: view.getInt32(8, true),
+      sz: view.getInt32(12, true),
+      dimension: state && state.dimension
+    }
+    if (tile.sx < 1 || tile.sz < 1) return
+    const sheet = document.createElement('canvas')
+    sheet.width = tile.sx * 16
+    sheet.height = tile.sz * 16
+    const ictx = sheet.getContext('2d')
+    const image = ictx.createImageData(sheet.width, sheet.height)
+    let offset = 16
+    const bytes = new Uint8Array(buf)
+    for (let dz = 0; dz < tile.sz; dz++) {
+      for (let dx = 0; dx < tile.sx; dx++) {
+        if (offset >= bytes.length) return
+        const present = bytes[offset++]
+        if (!present) continue
+        if (offset + 256 * 4 > bytes.length) return
+        for (let z = 0; z < 16; z++) {
+          for (let x = 0; x < 16; x++) {
+            const pixel = ((dz * 16 + z) * sheet.width + (dx * 16 + x)) * 4
+            image.data[pixel] = bytes[offset]
+            image.data[pixel + 1] = bytes[offset + 1]
+            image.data[pixel + 2] = bytes[offset + 2]
+            image.data[pixel + 3] = bytes[offset + 3]
+            offset += 4
+          }
+        }
+      }
+    }
+    ictx.putImageData(image, 0, 0)
+    tile.canvas = sheet
+    terrainTile = tile
+    mapDirty = true
+  } catch (err) {
+    if (id === terrainRequest) mapDirty = true
+  }
+}
+
+function drawTerrain (ctx, self, blockPx) {
+  if (!terrainTile || !terrainTile.canvas || !state) return
+  if (terrainTile.dimension !== state.dimension) {
+    terrainTile = null
+    return
+  }
+  const origin = worldToScreen(terrainTile.cx * 16, terrainTile.cz * 16, self)
+  ctx.imageSmoothingEnabled = false
+  ctx.drawImage(
+    terrainTile.canvas,
+    origin.sx,
+    origin.sy,
+    terrainTile.sx * 16 * blockPx,
+    terrainTile.sz * 16 * blockPx
+  )
+}
+
 function pinFontPx (ratio) {
   // Habbo's design size is 16px. The map canvas is in device pixels, so 32 CSS
   // pixels is the next integer step that still stays sharp.
@@ -818,7 +925,9 @@ function drawMap () {
   ctx.fillStyle = cssColor('--md-sys-color-surface-container-low', '#181d19')
   ctx.fillRect(0, 0, width, height)
   drawBiomes(ctx, self, scale)
+  drawTerrain(ctx, self, scale)
   scheduleBiomes({ left, right, top, bottom })
+  scheduleTerrain({ left, right, top, bottom })
 
   const ratio = pixelRatio()
   ctx.lineWidth = ratio

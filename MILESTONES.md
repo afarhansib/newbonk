@@ -47,7 +47,7 @@ Minecraft Bedrock **AFK bot** (Nethernet BDS) → later **VPS / SaaS** for frien
 
 - [x] **Farm tally** — Status card counts mobs whose health hits 0 (or `death_animation`) in view, once per `unique_id`, split by type. Saved in `data/farm-stats.json`.
 - [x] **Session line** — Status shows how long this spawn has been online, and the last disconnect (`data/dashboard-session.json`). A kick is kept when the socket close follows it.
-- [ ] **Chunk cache** — same idea as the chat log and pack cache: keep received chunk data on disk so a later map can show the real world, not only the seed biome, and not re-fetch everything after a reconnect.
+- [x] **Chunk cache** — this server sends `level_chunk` without blocks (`sub_chunk_count` 0), so the bot asks for each section. The top block of every column is saved under `data/chunks/<seed>/` and drawn on the map over the seed biome. Colors are flat swatches from the block name, not game textures. A restart shows the saved copy before the new sections arrive.
 - [ ] **M2** — Friends beta (manual billing, shared VPS)
 - [ ] **M3–M5** — SaaS (multi-tenant workers, Stripe, dashboard) — see original effort estimate in chat
 - [ ] **Relay / debug proxy** — generalise `scripts/trade-sniff.js`; still hard on **Nethernet** upstream; skin = `player_skin` / cache / server `disable-custom-skins`
@@ -117,3 +117,4 @@ ssh bonk 'cd /root/newbonk && docker compose logs -f --tail=50'
 | 2026-11-09 | **Dashboard** — status, map, seed biomes, chat, Habbo, glyph sheets from the live server pack |
 | 2026-11-10 | **Packs + chat** — chunk download and cache, vanilla lang, `§` colors, say/`/command`, persistent dashboard chat with connection lines |
 | 2026-11-10 | **Farm tally + session** — mob deaths by type on Status, online time and last disconnect. Spawn warning waits 30s |
+| 2026-11-10 | **Real map** — cached chunk columns drawn over the seed biome. Flat block colors, not textures |
