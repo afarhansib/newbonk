@@ -23,7 +23,7 @@ const { attachSkinHotSwap, liveSoftReconnectEnabled } = require('./lib/skin-hot-
 const { attachResourcePackDownload } = require('./lib/resource-pack-download')
 const { createDashboardState } = require('./lib/dashboard-state')
 const { startDashboard } = require('./lib/dashboard-server')
-const { createDesiredState } = require('./lib/bot-control')
+const { createDesiredState, readGamertag, writeGamertag } = require('./lib/bot-control')
 
 loadDotEnv()
 
@@ -78,7 +78,12 @@ const watchdog = createWatchdog({
   onStale: (reason) => forceReconnect(reason)
 })
 
-const dashboard = createDashboardState({ username, host, port, projectRoot: __dirname })
+const dashboard = createDashboardState({
+  username: readGamertag(__dirname) || username,
+  host,
+  port,
+  projectRoot: __dirname
+})
 const desired = createDesiredState(__dirname)
 dashboard.setPanel({
   control: () => ({ desired: desired.get() }),
@@ -248,6 +253,13 @@ async function connect () {
   }
 
   client = bedrock.createClient(clientOptions)
+  client.on('session', (profile) => {
+    const name = String(profile?.name || '').trim()
+    if (!name) return
+    dashboard.setUsername(name)
+    writeGamertag(__dirname, name)
+    log(`Signed in as ${name}`)
+  })
   attachResourcePackDownload(client, {
     log,
     directory: path.join(__dirname, 'data', 'resource-packs'),

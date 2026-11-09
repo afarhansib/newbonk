@@ -185,6 +185,7 @@ function formatDistance (blocks) {
 }
 
 function sourceLabel (player) {
+  if (player.self) return 'you'
   if (player.hidden) return 'hidden'
   if (!player.hasPosition) return 'on the server'
   if (player.source === 'far') return 'far'
@@ -345,7 +346,9 @@ function renderPlayers () {
 
     const avatar = document.createElement('span')
     avatar.className = 'avatar'
-    avatar.style.background = player.color
+    avatar.style.background = player.self
+      ? cssColor('--md-sys-color-primary', '#89d7a6')
+      : player.color
     avatar.textContent = (player.name || '?').slice(0, 1).toUpperCase()
 
     const copy = document.createElement('div')
@@ -1021,7 +1024,7 @@ function drawMap () {
   )
 
   for (const player of players) {
-    if (!player.hasPosition) continue
+    if (player.self || !player.hasPosition) continue
     const point = worldToScreen(player.x, player.z, self)
     if (point.sx < -48 || point.sy < -48 || point.sx > width + 48 || point.sy > height + 48) continue
     const pin = drawPlayerPin(ctx, point, player.color, player.hidden, ratio)
