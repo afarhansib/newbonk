@@ -75,7 +75,7 @@ const watchdog = createWatchdog({
   onStale: (reason) => forceReconnect(reason)
 })
 
-const dashboard = createDashboardState({ username, host, port })
+const dashboard = createDashboardState({ username, host, port, projectRoot: __dirname })
 const dashboardServer = startDashboard(dashboard, { log, projectRoot: __dirname })
 
 function touchActivity () {
@@ -103,6 +103,7 @@ function scheduleReconnect (reason, { delayMs } = {}) {
 
   if (!isSkinLive) reconnectPolicy.recordReconnectScheduled()
   log(`Reconnect in ${delay}ms (${reason})…`)
+  dashboard.note(`Reconnect in ${Math.max(1, Math.round(delay / 1000))}s`)
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null
     connect().catch((err) => log('Reconnect failed:', err.message))
@@ -187,6 +188,7 @@ async function connect () {
   }
 
   log(`Connecting to ${host}:${port} as ${username} (transport=${transport}, offline=${offline})…`)
+  dashboard.note(`Connecting to ${host}:${port}`)
 
   const clientOptions = {
     host,
@@ -274,11 +276,13 @@ async function connect () {
 
   client.on('join', () => {
     log('Joined — in game (AFK)')
+    dashboard.note('Joined')
     touchActivity()
   })
 
   client.on('spawn', () => {
     log('Spawned in world')
+    dashboard.note('Spawned')
     reconnectPolicy.resetAttempts()
     touchActivity()
     sessionWatchdog = watchdog
@@ -296,6 +300,7 @@ async function connect () {
   client.on('kick', (packet) => {
     const reason = packet.reason || packet.message || packet
     log('Kicked:', reason)
+    dashboard.note(`Kicked: ${reason}`)
     sessionWatchdog?.stop()
     sessionWatchdog = null
 
@@ -314,6 +319,7 @@ async function connect () {
 
   client.on('close', () => {
     log('Connection closed')
+    dashboard.note('Connection closed')
     sessionWatchdog?.stop()
     sessionWatchdog = null
     client = null

@@ -32,6 +32,11 @@ Minecraft Bedrock **AFK bot** (Nethernet BDS) → later **VPS / SaaS** for frien
   - Local test: `HOST=127.0.0.1` `PORT=19132`, `PACKET_DEBUG=1` to see corrections
 - [x] **Essentials** — auto respawn (`lib/auto-respawn.js`), chat log (`lib/chat-log.js`), graceful Ctrl+C leave (`lib/shutdown.js`)
 - [x] **Skins (settled for now)** — capture `player_skin` → `data/skins/captured/`; `npm run skin:pick` / `skin:use` → login JWT in `data/skins/<profile>.json`. **Most reliable:** pick skin **before** `npm start`. **While online:** `!skin <key>` or `skin:pick` sends wardrobe `player_skin`, persists active file, then **soft reconnect** (`SKIN_LIVE_SOFT_RECONNECT`, **5s** re-login via `SKIN_LIVE_RECONNECT_MS` — faster reconnect often shows **Steve**). Some captures still **invisible or Steve** (BDS trust / `profile_hash` / persona hybrid); works on real client ≠ guaranteed on bot. No true dressing-room live swap without reconnect on this stack yet.
+- [x] **Dashboard** — mobile Material 3 panel (`web/`, SSE `/api/events`): status, player map, seed biome map (cubiomes-bedrock, surface y=63), chat. Habbo labels. Glyph name-marks from the server pack (middle 16px of each cell, drawn at 2×, transparent sides trimmed). Minecraft `§` colors.
+- [x] **Resource packs** — chunk download on 1.26.60 (`content_identity_version`, status string `downloading` / `downloadingfinished` / `resourcepackstackfinished`). Saved under `data/resource-packs/`. **Cache:** same id+version zip is reused; only a new pack is downloaded.
+- [x] **Chat** — JSON `rawtext`, vanilla `en_US.lang` (`data/lang/en_US.lang`, fetched from the MCBVanilla pack), dashboard composer. A line is chat; a line starting with `/` is `command_request` with `version: "latest"` (the string `52` makes 1.26 close the connection).
+- [x] **Dashboard chat log** — `data/dashboard-chat.json` keeps the last 100 lines across reconnects. Connection lines (connecting, joined, spawned, kicked, closed, reconnect) are gray rows in that same log.
+- [x] **Trade sniff relay** — `npm run trade:sniff` (`scripts/trade-sniff.js`). Used to capture the real client's resource-pack handshake. Not a general debug proxy yet.
 
 ## In progress / ops
 
@@ -40,9 +45,11 @@ Minecraft Bedrock **AFK bot** (Nethernet BDS) → later **VPS / SaaS** for frien
 
 ## Backlog
 
+- [ ] **Farm stats** — health `0` lines in the packet log are other entities on the farm, not the bot. The bot already respawns. Later: count those deaths (or kills) into a small farm statistic on the dashboard.
+- [ ] **Chunk cache** — same idea as the chat log and pack cache: keep received chunk data on disk so a later map can show the real world, not only the seed biome, and not re-fetch everything after a reconnect.
 - [ ] **M2** — Friends beta (manual billing, shared VPS)
 - [ ] **M3–M5** — SaaS (multi-tenant workers, Stripe, dashboard) — see original effort estimate in chat
-- [ ] **Relay / debug proxy** — `bedrock-protocol` `Relay`; hard on **Nethernet** upstream; skin = `player_skin` / cache / server `disable-custom-skins`
+- [ ] **Relay / debug proxy** — generalise `scripts/trade-sniff.js`; still hard on **Nethernet** upstream; skin = `player_skin` / cache / server `disable-custom-skins`
 - [ ] Anti-AFK nudge if server/plugins require it
 - [ ] Second concurrent bot (compose service per profile)
 
@@ -55,7 +62,16 @@ Minecraft Bedrock **AFK bot** (Nethernet BDS) → later **VPS / SaaS** for frien
 | `lib/client-ready.js` | Loading screen + player initialized handshake |
 | `lib/world-sync.js` | Movement / damage sync (`player_auth_input`) |
 | `lib/auto-respawn.js` | Death → delayed respawn packets |
-| `lib/chat-log.js` | Console (+ optional file) chat logging |
+| `lib/chat-log.js` | Chat text, colors, vanilla `en_US.lang` |
+| `lib/chat-send.js` | Dashboard say + `command_request` |
+| `lib/dashboard-state.js` | Session snapshot + persistent chat log |
+| `lib/dashboard-server.js` | Dashboard HTTP / SSE |
+| `lib/resource-pack-download.js` | Pack download + cache |
+| `lib/glyph-pack.js` | Glyph sheets for the web chat |
+| `web/` | Dashboard UI |
+| `data/dashboard-chat.json` | Last 100 dashboard chat lines |
+| `data/lang/en_US.lang` | Vanilla language (cached download) |
+| `data/resource-packs/` | Cached server packs |
 | `lib/shutdown.js` | SIGINT/SIGTERM graceful disconnect |
 | `lib/resolve-version.js` | Patch → minecraft-data version |
 | `lib/fetch-server-info.js` | `GET /v1/join` |
@@ -85,6 +101,9 @@ ssh bonk 'cd /root/newbonk && docker compose logs -f --tail=50'
 5. **`autoInitPlayer: false`** + custom init → **`spawn` never fires** → no `player_auth_input` (damage can work; body stays still).
 6. **`server_id_conflict`** — same Xbox account connected twice (bot + real client); bot skips auto-reconnect by default.
 7. **`WATCHDOG_MS`** — stale session reconnect; touches on tick_sync, heartbeat, movement, chat, death.
+8. **`[pkt] health → 0`** is often another entity on the farm, not the bot. The bot's own death still goes through auto-respawn.
+9. **`command_request` version** on 1.26 must be the string `latest`. `52` closes the connection.
+10. **Resource pack ids** in the download request are `content_identity_version`, not `uuid_version`. Status string is `downloading`, then `downloadingfinished`, then `resourcepackstackfinished`.
 
 ## Changelog
 
@@ -93,3 +112,5 @@ ssh bonk 'cd /root/newbonk && docker compose logs -f --tail=50'
 | 2026-11-03 | Initial Nethernet bot, Docker deploy to bonk, AUTH_PROFILE folders |
 | 2026-11-04 | **M1** — Full player sim on local 1.26.61 BDS (client-ready + auth input + spawn fix) |
 | 2026-11-04 | **Skins** — capture + pick + soft reconnect workflow documented; live swap without reconnect deferred |
+| 2026-11-09 | **Dashboard** — status, map, seed biomes, chat, Habbo, glyph sheets from the live server pack |
+| 2026-11-10 | **Packs + chat** — chunk download and cache, vanilla lang, `§` colors, say/`/command`, persistent dashboard chat with connection lines |
