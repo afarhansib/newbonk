@@ -345,6 +345,27 @@ main {
   color: var(--md-sys-color-on-surface-variant);
 }
 
+.farm-list { list-style: none; margin: 0; padding: 0; }
+
+.farm-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 32px;
+  align-items: center;
+  font-size: 14px;
+}
+
+.farm-row + .farm-row { box-shadow: inset 0 1px 0 color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent); }
+
+.farm-count { font-variant-numeric: tabular-nums; }
+
+.farm-since {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
 .facts { margin: 0; display: flex; flex-direction: column; gap: 10px; }
 .facts div { display: flex; justify-content: space-between; gap: 16px; }
 .facts dt { color: var(--md-sys-color-on-surface-variant); font-size: 14px; }

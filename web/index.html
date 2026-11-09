@@ -70,6 +70,8 @@
               <div class="health">
                 <div class="health-track" aria-hidden="true"><div id="health-bar" class="health-fill"></div></div>
                 <p id="health-label" class="health-label">Health —</p>
+                <p id="session-line" class="health-label">Offline</p>
+                <p id="session-last" class="health-label" hidden></p>
               </div>
             </article>
 
@@ -83,6 +85,16 @@
               </dl>
             </article>
           </div>
+
+          <article class="card">
+            <div class="card-head">
+              <p class="card-label">Farm</p>
+              <p id="farm-total" class="muted">0</p>
+            </div>
+            <ul id="farm-list" class="farm-list"></ul>
+            <p id="farm-empty" class="empty">No mobs have died in view yet.</p>
+            <p id="farm-since" class="farm-since" hidden></p>
+          </article>
 
           <article class="card">
             <div class="card-head">

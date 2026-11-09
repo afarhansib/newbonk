@@ -16,6 +16,12 @@ const coords = document.getElementById('coords')
 const poseMeta = document.getElementById('pose-meta')
 const healthBar = document.getElementById('health-bar')
 const healthLabel = document.getElementById('health-label')
+const sessionLine = document.getElementById('session-line')
+const sessionLast = document.getElementById('session-last')
+const farmTotal = document.getElementById('farm-total')
+const farmList = document.getElementById('farm-list')
+const farmEmpty = document.getElementById('farm-empty')
+const farmSince = document.getElementById('farm-since')
 const dimension = document.getElementById('dimension')
 const gamemode = document.getElementById('gamemode')
 const seedEl = document.getElementById('seed')
@@ -199,6 +205,8 @@ function render () {
   const health = state.health == null ? null : Math.max(0, state.health)
   healthBar.style.width = health == null ? '0%' : Math.min(100, (health / maxHealth) * 100) + '%'
   healthLabel.textContent = health == null ? 'Health —' : 'Health ' + (Number.isInteger(health) ? health : health.toFixed(1)) + ' / ' + maxHealth
+  renderSession()
+  renderFarm()
 
   dimension.textContent = text(state.dimension, '—')
   gamemode.textContent = text(state.gamemode, '—')
@@ -208,6 +216,60 @@ function render () {
   renderPlayers()
   renderChat()
   mapDirty = true
+}
+
+function formatDuration (ms) {
+  const seconds = Math.max(0, Math.floor(ms / 1000))
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  const rest = seconds % 60
+  if (hours) return hours + 'h ' + minutes + 'm'
+  if (minutes) return minutes + 'm ' + rest + 's'
+  return rest + 's'
+}
+
+function renderSession () {
+  if (state.status === 'online' && state.onlineSince) {
+    const started = Date.parse(state.onlineSince)
+    sessionLine.textContent = 'Online ' + formatDuration(Date.now() - started)
+  } else if (state.status === 'connecting') {
+    sessionLine.textContent = 'Connecting'
+  } else {
+    sessionLine.textContent = 'Offline'
+  }
+  if (state.lastDisconnect) {
+    sessionLast.hidden = false
+    sessionLast.textContent = 'Last disconnect: ' + state.lastDisconnect
+  } else {
+    sessionLast.hidden = true
+    sessionLast.textContent = ''
+  }
+}
+
+function renderFarm () {
+  const farm = state.farm || { total: 0, mobs: [] }
+  const mobs = farm.mobs || []
+  farmTotal.textContent = String(farm.total || 0)
+  farmEmpty.hidden = mobs.length > 0
+  farmList.replaceChildren()
+  for (const mob of mobs) {
+    const item = document.createElement('li')
+    item.className = 'farm-row'
+    const name = document.createElement('span')
+    name.textContent = mob.name || mob.type || 'Unknown'
+    const count = document.createElement('span')
+    count.className = 'farm-count'
+    count.textContent = String(mob.count)
+    item.append(name, count)
+    farmList.append(item)
+  }
+  if (farm.since && farm.total) {
+    const since = new Date(farm.since)
+    farmSince.hidden = false
+    farmSince.textContent = 'Since ' + since.toLocaleString(undefined, { hourCycle: 'h23' })
+  } else {
+    farmSince.hidden = true
+  }
 }
 
 function renderPlayers () {

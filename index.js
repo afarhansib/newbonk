@@ -301,6 +301,7 @@ async function connect () {
     const reason = packet.reason || packet.message || packet
     log('Kicked:', reason)
     dashboard.note(`Kicked: ${reason}`)
+    dashboard.markDisconnect(`Kicked: ${reason}`)
     sessionWatchdog?.stop()
     sessionWatchdog = null
 
@@ -320,6 +321,7 @@ async function connect () {
   client.on('close', () => {
     log('Connection closed')
     dashboard.note('Connection closed')
+    dashboard.markDisconnect('Connection closed', { fallback: true })
     sessionWatchdog?.stop()
     sessionWatchdog = null
     client = null

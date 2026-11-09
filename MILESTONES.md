@@ -45,7 +45,8 @@ Minecraft Bedrock **AFK bot** (Nethernet BDS) → later **VPS / SaaS** for frien
 
 ## Backlog
 
-- [ ] **Farm stats** — health `0` lines in the packet log are other entities on the farm, not the bot. The bot already respawns. Later: count those deaths (or kills) into a small farm statistic on the dashboard.
+- [x] **Farm tally** — Status card counts mobs whose health hits 0 (or `death_animation`) in view, once per `unique_id`, split by type. Saved in `data/farm-stats.json`.
+- [x] **Session line** — Status shows how long this spawn has been online, and the last disconnect (`data/dashboard-session.json`). A kick is kept when the socket close follows it.
 - [ ] **Chunk cache** — same idea as the chat log and pack cache: keep received chunk data on disk so a later map can show the real world, not only the seed biome, and not re-fetch everything after a reconnect.
 - [ ] **M2** — Friends beta (manual billing, shared VPS)
 - [ ] **M3–M5** — SaaS (multi-tenant workers, Stripe, dashboard) — see original effort estimate in chat
@@ -101,9 +102,10 @@ ssh bonk 'cd /root/newbonk && docker compose logs -f --tail=50'
 5. **`autoInitPlayer: false`** + custom init → **`spawn` never fires** → no `player_auth_input` (damage can work; body stays still).
 6. **`server_id_conflict`** — same Xbox account connected twice (bot + real client); bot skips auto-reconnect by default.
 7. **`WATCHDOG_MS`** — stale session reconnect; touches on tick_sync, heartbeat, movement, chat, death.
-8. **`[pkt] health → 0`** is often another entity on the farm, not the bot. The bot's own death still goes through auto-respawn.
-9. **`command_request` version** on 1.26 must be the string `latest`. `52` closes the connection.
-10. **Resource pack ids** in the download request are `content_identity_version`, not `uuid_version`. Status string is `downloading`, then `downloadingfinished`, then `resourcepackstackfinished`.
+8. **`[pkt] health → 0`** is often another entity on the farm, not the bot. The bot's own death still goes through auto-respawn. The dashboard tally uses that same signal, keyed by `unique_id`.
+9. **Spawn fallback** — `play_status` spawn can arrive well after `start_game` (packs, loading). Do not warn at 3s. The fallback starts `player_auth_input` only if spawn is still missing after 30s.
+10. **`command_request` version** on 1.26 must be the string `latest`. `52` closes the connection.
+11. **Resource pack ids** in the download request are `content_identity_version`, not `uuid_version`. Status string is `downloading`, then `downloadingfinished`, then `resourcepackstackfinished`.
 
 ## Changelog
 
@@ -114,3 +116,4 @@ ssh bonk 'cd /root/newbonk && docker compose logs -f --tail=50'
 | 2026-11-04 | **Skins** — capture + pick + soft reconnect workflow documented; live swap without reconnect deferred |
 | 2026-11-09 | **Dashboard** — status, map, seed biomes, chat, Habbo, glyph sheets from the live server pack |
 | 2026-11-10 | **Packs + chat** — chunk download and cache, vanilla lang, `§` colors, say/`/command`, persistent dashboard chat with connection lines |
+| 2026-11-10 | **Farm tally + session** — mob deaths by type on Status, online time and last disconnect. Spawn warning waits 30s |
