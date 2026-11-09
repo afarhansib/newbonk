@@ -28,7 +28,6 @@ const chatEmpty = document.getElementById('chat-empty')
 const mapStage = document.getElementById('map-stage')
 const canvas = document.getElementById('map')
 const mapChip = document.getElementById('map-chip')
-const biomeNote = document.getElementById('biome-note')
 
 let token = new URLSearchParams(location.search).get('token') || sessionStorage.getItem(TOKEN_KEY) || ''
 if (new URLSearchParams(location.search).has('token')) {
@@ -49,7 +48,7 @@ let biomeKey = ''
 let biomeTimer = 0
 let biomeRequest = 0
 
-document.fonts.load('16px Habbo').then(() => { mapDirty = true })
+document.fonts.load('32px Habbo').then(() => { mapDirty = true })
 
 function authQuery () {
   return token ? '?token=' + encodeURIComponent(token) : ''
@@ -298,9 +297,6 @@ function scheduleBiomes (bounds) {
   const dim = (state && state.dimension) || 'overworld'
   if (!seed || seed === '0') {
     biomeTile = null
-    biomeNote.textContent = seed === '0'
-      ? 'Seed is 0, so there is no biome map'
-      : 'Biomes appear once the seed arrives'
     return
   }
   const span = Math.max(bounds.right - bounds.left, bounds.bottom - bounds.top, 1)
@@ -312,7 +308,6 @@ function scheduleBiomes (bounds) {
   const key = [seed, dim, x, z, sx, sz, scale].join(':')
   if (key === biomeKey) return
   biomeKey = key
-  biomeNote.textContent = 'Painting biomes…'
   clearTimeout(biomeTimer)
   biomeTimer = setTimeout(() => {
     requestBiomes({ key, x, z, sx, sz, scale, seed, dim })
@@ -333,12 +328,7 @@ async function requestBiomes (job) {
     const res = await fetch('/api/biomes?' + params)
     if (id !== biomeRequest) return
     if (res.status === 204) return
-    if (!res.ok) {
-      biomeNote.textContent = res.status === 409
-        ? 'Seed is 0, so there is no biome map'
-        : 'Biome map unavailable'
-      return
-    }
+    if (!res.ok) return
     const buf = await res.arrayBuffer()
     if (id !== biomeRequest || buf.byteLength < 24) return
     const view = new DataView(buf)
@@ -368,10 +358,9 @@ async function requestBiomes (job) {
     ictx.putImageData(image, 0, 0)
     tile.canvas = sheet
     biomeTile = tile
-    biomeNote.textContent = 'Surface biomes · 26.60'
     mapDirty = true
   } catch (err) {
-    if (id === biomeRequest) biomeNote.textContent = 'Biome map unavailable'
+    if (id === biomeRequest) mapDirty = true
   }
 }
 
@@ -394,7 +383,9 @@ function drawBiomes (ctx, self, blockPx) {
 }
 
 function pinFontPx (ratio) {
-  return 16 * Math.max(1, ratio)
+  // Habbo's design size is 16px. The map canvas is in device pixels, so 32 CSS
+  // pixels is the next integer step that still stays sharp.
+  return 32 * Math.max(1, ratio)
 }
 
 function pinTextWidth (ctx, text, px) {
@@ -407,7 +398,7 @@ function drawPinText (ctx, text, x, y, px) {
   ctx.font = `${px}px Habbo, monospace`
   ctx.textBaseline = 'top'
   ctx.lineJoin = 'round'
-  ctx.lineWidth = Math.max(2, Math.round(px / 8))
+  ctx.lineWidth = Math.max(3, Math.round(px / 10))
   ctx.strokeStyle = '#111111'
   ctx.strokeText(text, x, y)
   ctx.fillStyle = '#ffffff'
@@ -430,34 +421,47 @@ function drawNameplate (ctx, text, x, y, px, occupied) {
     }
   }
   occupied.push(plate)
-  ctx.fillStyle = 'rgba(16, 16, 16, 0.82)'
-  ctx.fillRect(plate.x, plate.y, plate.w, plate.h)
   drawPinText(ctx, text, x, y, px)
   return true
 }
 
+function roundedRowInset (index, size, cut) {
+  if (index < cut) return cut - index
+  if (index >= size - cut) return index - (size - 1 - cut)
+  return 0
+}
+
+// A square with the corner pixels cut in steps, so the curve stays blocky.
+function paintPixelRoundedSquare (ctx, cx, cy, size, cut, step, color, thickness) {
+  const originX = Math.round(cx - (size * step) / 2)
+  const originY = Math.round(cy - (size * step) / 2)
+  const innerSize = size - thickness * 2
+  const innerCut = Math.max(0, cut - thickness)
+  ctx.fillStyle = color
+  for (let row = 0; row < size; row++) {
+    const inset = roundedRowInset(row, size, cut)
+    for (let col = inset; col < size - inset; col++) {
+      if (thickness > 0 && innerSize > 0) {
+        const innerRow = row - thickness
+        const innerCol = col - thickness
+        if (innerRow >= 0 && innerRow < innerSize && innerCol >= 0 && innerCol < innerSize) {
+          const innerInset = roundedRowInset(innerRow, innerSize, innerCut)
+          if (innerCol >= innerInset && innerCol < innerSize - innerInset) continue
+        }
+      }
+      ctx.fillRect(originX + col * step, originY + row * step, step, step)
+    }
+  }
+}
+
 function drawPlayerPin (ctx, point, color, hidden, ratio) {
-  const radius = (hidden ? 5 : 6) * ratio
+  // One cell of an 8x8 sprite. The four corner cells are the only ones missing.
+  const step = 2 * Math.max(1, ratio)
   const sx = Math.round(point.sx)
   const sy = Math.round(point.sy)
-  ctx.beginPath()
-  ctx.arc(sx, sy, radius + 1.5 * ratio, 0, Math.PI * 2)
-  ctx.fillStyle = '#141414'
-  ctx.fill()
-  ctx.beginPath()
-  ctx.arc(sx, sy, radius, 0, Math.PI * 2)
-  if (hidden) {
-    ctx.lineWidth = Math.max(2, ratio * 1.5)
-    ctx.strokeStyle = color
-    ctx.stroke()
-  } else {
-    ctx.fillStyle = color
-    ctx.fill()
-    ctx.lineWidth = Math.max(1.5, ratio)
-    ctx.strokeStyle = '#ffffff'
-    ctx.stroke()
-  }
-  return { sx, sy, radius }
+  const size = 8
+  paintPixelRoundedSquare(ctx, sx, sy, size, 1, step, color, hidden ? 1 : 0)
+  return { sx, sy, radius: (size * step) / 2 }
 }
 
 function drawMap () {
