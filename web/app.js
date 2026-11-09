@@ -25,6 +25,9 @@ const playerCount = document.getElementById('player-count')
 const playerEmpty = document.getElementById('player-empty')
 const chatLog = document.getElementById('chat-log')
 const chatEmpty = document.getElementById('chat-empty')
+const chatForm = document.getElementById('chat-form')
+const chatInput = document.getElementById('chat-input')
+const chatError = document.getElementById('chat-error')
 const mapStage = document.getElementById('map-stage')
 const canvas = document.getElementById('map')
 const mapChip = document.getElementById('map-chip')
@@ -100,6 +103,35 @@ lockForm.addEventListener('submit', (event) => {
   event.preventDefault()
   token = tokenInput.value.trim()
   unlock()
+})
+
+chatForm.addEventListener('submit', async (event) => {
+  event.preventDefault()
+  const text = chatInput.value.trim()
+  if (!text) return
+  chatError.hidden = true
+  chatInput.disabled = true
+  chatForm.querySelector('button').disabled = true
+  try {
+    const res = await fetch('/api/chat' + authQuery(), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: 'Bearer ' + token } : {})
+      },
+      body: JSON.stringify({ text })
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data.error || 'The bot could not send that')
+    chatInput.value = ''
+  } catch (err) {
+    chatError.hidden = false
+    chatError.textContent = err.message
+  } finally {
+    chatInput.disabled = false
+    chatForm.querySelector('button').disabled = false
+    chatInput.focus()
+  }
 })
 
 function setScreen (name) {
@@ -454,7 +486,7 @@ function appendGlyph (parent, code) {
 function renderChat () {
   const lines = state.chat || []
   chatEmpty.hidden = lines.length > 0
-  const screen = document.getElementById('screen-chat')
+  const screen = document.getElementById('chat-scroll')
   const stick = screen.scrollHeight - screen.scrollTop - screen.clientHeight < 64
   chatLog.replaceChildren()
   for (const line of lines) {
@@ -471,7 +503,7 @@ function renderChat () {
 }
 
 function scrollChat () {
-  const screen = document.getElementById('screen-chat')
+  const screen = document.getElementById('chat-scroll')
   screen.scrollTop = screen.scrollHeight
 }
 

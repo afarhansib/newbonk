@@ -10,7 +10,7 @@ const { attachHttpNethernetSignalling } = require('./lib/http-nethernet-signalli
 const { attachClientReadyHandshake } = require('./lib/client-ready')
 const { attachWorldSync } = require('./lib/world-sync')
 const { attachAutoRespawn } = require('./lib/auto-respawn')
-const { attachChatLog } = require('./lib/chat-log')
+const { attachChatLog, loadVanillaLang } = require('./lib/chat-log')
 const { attachChatCommands } = require('./lib/chat-commands')
 const { attachGracefulShutdown } = require('./lib/shutdown')
 const { resolveProfilesFolder, ensureProfilesFolder } = require('./lib/profiles-folder')
@@ -124,6 +124,11 @@ function forceReconnect (reason) {
 }
 
 async function connect () {
+  try {
+    await loadVanillaLang(__dirname, log)
+  } catch (err) {
+    log('Vanilla language was not loaded:', err.message)
+  }
   dashboard.setStatus('connecting')
   if (client) {
     intentionalClose = true

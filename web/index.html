@@ -112,9 +112,16 @@
           </div>
         </section>
 
-        <section id="screen-chat" class="screen" data-screen="chat">
-          <ol id="chat-log" class="chat"></ol>
-          <p id="chat-empty" class="empty">No chat yet.</p>
+        <section id="screen-chat" class="screen chat-screen">
+          <div id="chat-scroll" class="chat-scroll">
+            <ol id="chat-log" class="chat"></ol>
+            <p id="chat-empty" class="empty">No chat yet.</p>
+          </div>
+          <form id="chat-form" class="chat-form">
+            <input id="chat-input" type="text" maxlength="256" placeholder="Message, or /command" autocomplete="off" enterkeyhint="send">
+            <button type="submit" class="filled">Send</button>
+          </form>
+          <p id="chat-error" class="chat-error" hidden></p>
         </section>
 
         <section id="screen-about" class="screen" data-screen="about">
