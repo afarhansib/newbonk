@@ -26,6 +26,7 @@
     "skin:pick": "node scripts/skin-pick.js",
     "skin:live": "node scripts/skin-live.js",
     "trade:sniff": "node scripts/trade-sniff.js",
+    "biome:build": "bash scripts/build-biome.sh",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "dependencies": {

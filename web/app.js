@@ -1,7 +1,7 @@
 'use strict'
 
 const TOKEN_KEY = 'newbonk-token'
-const screens = ['status', 'map', 'chat']
+const screens = ['status', 'map', 'chat', 'about']
 
 const lock = document.getElementById('lock')
 const lockForm = document.getElementById('lock-form')
@@ -28,6 +28,7 @@ const chatEmpty = document.getElementById('chat-empty')
 const mapStage = document.getElementById('map-stage')
 const canvas = document.getElementById('map')
 const mapChip = document.getElementById('map-chip')
+const biomeNote = document.getElementById('biome-note')
 
 let token = new URLSearchParams(location.search).get('token') || sessionStorage.getItem(TOKEN_KEY) || ''
 if (new URLSearchParams(location.search).has('token')) {
@@ -43,6 +44,12 @@ let panX = 0
 let panZ = 0
 let mapDirty = true
 let activeScreen = 'status'
+let biomeTile = null
+let biomeKey = ''
+let biomeTimer = 0
+let biomeRequest = 0
+
+document.fonts.load('16px Habbo').then(() => { mapDirty = true })
 
 function authQuery () {
   return token ? '?token=' + encodeURIComponent(token) : ''
@@ -279,6 +286,180 @@ function worldToScreen (x, z, self) {
   }
 }
 
+function chooseBiomeScale (blocks) {
+  for (const scale of [4, 16, 64, 256]) {
+    if (blocks / scale <= 200) return scale
+  }
+  return 256
+}
+
+function scheduleBiomes (bounds) {
+  const seed = state && state.seed
+  const dim = (state && state.dimension) || 'overworld'
+  if (!seed || seed === '0') {
+    biomeTile = null
+    biomeNote.textContent = seed === '0'
+      ? 'Seed is 0, so there is no biome map'
+      : 'Biomes appear once the seed arrives'
+    return
+  }
+  const span = Math.max(bounds.right - bounds.left, bounds.bottom - bounds.top, 1)
+  const scale = chooseBiomeScale(span)
+  const x = Math.floor(bounds.left / scale) * scale
+  const z = Math.floor(bounds.top / scale) * scale
+  const sx = Math.max(1, Math.min(256, Math.ceil((bounds.right - x) / scale) + 1))
+  const sz = Math.max(1, Math.min(256, Math.ceil((bounds.bottom - z) / scale) + 1))
+  const key = [seed, dim, x, z, sx, sz, scale].join(':')
+  if (key === biomeKey) return
+  biomeKey = key
+  biomeNote.textContent = 'Painting biomes…'
+  clearTimeout(biomeTimer)
+  biomeTimer = setTimeout(() => {
+    requestBiomes({ key, x, z, sx, sz, scale, seed, dim })
+  }, 200)
+}
+
+async function requestBiomes (job) {
+  const id = ++biomeRequest
+  const params = new URLSearchParams({
+    x: String(job.x),
+    z: String(job.z),
+    sx: String(job.sx),
+    sz: String(job.sz),
+    scale: String(job.scale)
+  })
+  if (token) params.set('token', token)
+  try {
+    const res = await fetch('/api/biomes?' + params)
+    if (id !== biomeRequest) return
+    if (res.status === 204) return
+    if (!res.ok) {
+      biomeNote.textContent = res.status === 409
+        ? 'Seed is 0, so there is no biome map'
+        : 'Biome map unavailable'
+      return
+    }
+    const buf = await res.arrayBuffer()
+    if (id !== biomeRequest || buf.byteLength < 24) return
+    const view = new DataView(buf)
+    const tile = {
+      x: view.getInt32(0, true),
+      z: view.getInt32(4, true),
+      step: view.getInt32(8, true),
+      sx: view.getInt32(12, true),
+      sz: view.getInt32(16, true),
+      seed: job.seed,
+      dim: job.dim
+    }
+    if (tile.sx < 1 || tile.sz < 1 || 24 + tile.sx * tile.sz * 3 > buf.byteLength) return
+    const rgb = new Uint8Array(buf, 24, tile.sx * tile.sz * 3)
+    const sheet = document.createElement('canvas')
+    sheet.width = tile.sx
+    sheet.height = tile.sz
+    const ictx = sheet.getContext('2d')
+    const image = ictx.createImageData(tile.sx, tile.sz)
+    for (let i = 0, p = 0; i < tile.sx * tile.sz; i++, p += 3) {
+      const offset = i * 4
+      image.data[offset] = rgb[p]
+      image.data[offset + 1] = rgb[p + 1]
+      image.data[offset + 2] = rgb[p + 2]
+      image.data[offset + 3] = 255
+    }
+    ictx.putImageData(image, 0, 0)
+    tile.canvas = sheet
+    biomeTile = tile
+    biomeNote.textContent = 'Surface biomes · 26.60'
+    mapDirty = true
+  } catch (err) {
+    if (id === biomeRequest) biomeNote.textContent = 'Biome map unavailable'
+  }
+}
+
+function drawBiomes (ctx, self, blockPx) {
+  if (!biomeTile || !state) return
+  const dim = state.dimension || 'overworld'
+  if (biomeTile.seed !== state.seed || biomeTile.dim !== dim) {
+    biomeTile = null
+    return
+  }
+  const origin = worldToScreen(biomeTile.x, biomeTile.z, self)
+  ctx.imageSmoothingEnabled = false
+  ctx.drawImage(
+    biomeTile.canvas,
+    origin.sx,
+    origin.sy,
+    biomeTile.sx * biomeTile.step * blockPx,
+    biomeTile.sz * biomeTile.step * blockPx
+  )
+}
+
+function pinFontPx (ratio) {
+  return 16 * Math.max(1, ratio)
+}
+
+function pinTextWidth (ctx, text, px) {
+  ctx.font = `${px}px Habbo, monospace`
+  ctx.textBaseline = 'top'
+  return ctx.measureText(text).width
+}
+
+function drawPinText (ctx, text, x, y, px) {
+  ctx.font = `${px}px Habbo, monospace`
+  ctx.textBaseline = 'top'
+  ctx.lineJoin = 'round'
+  ctx.lineWidth = Math.max(2, Math.round(px / 8))
+  ctx.strokeStyle = '#111111'
+  ctx.strokeText(text, x, y)
+  ctx.fillStyle = '#ffffff'
+  ctx.fillText(text, x, y)
+}
+
+function drawNameplate (ctx, text, x, y, px, occupied) {
+  const width = pinTextWidth(ctx, text, px)
+  const height = px
+  const pad = Math.max(3, Math.round(px / 6))
+  const plate = {
+    x: x - pad,
+    y: y - pad,
+    w: width + pad * 2,
+    h: height + pad * 2
+  }
+  for (const other of occupied) {
+    if (plate.x < other.x + other.w && plate.x + plate.w > other.x && plate.y < other.y + other.h && plate.y + plate.h > other.y) {
+      return false
+    }
+  }
+  occupied.push(plate)
+  ctx.fillStyle = 'rgba(16, 16, 16, 0.82)'
+  ctx.fillRect(plate.x, plate.y, plate.w, plate.h)
+  drawPinText(ctx, text, x, y, px)
+  return true
+}
+
+function drawPlayerPin (ctx, point, color, hidden, ratio) {
+  const radius = (hidden ? 5 : 6) * ratio
+  const sx = Math.round(point.sx)
+  const sy = Math.round(point.sy)
+  ctx.beginPath()
+  ctx.arc(sx, sy, radius + 1.5 * ratio, 0, Math.PI * 2)
+  ctx.fillStyle = '#141414'
+  ctx.fill()
+  ctx.beginPath()
+  ctx.arc(sx, sy, radius, 0, Math.PI * 2)
+  if (hidden) {
+    ctx.lineWidth = Math.max(2, ratio * 1.5)
+    ctx.strokeStyle = color
+    ctx.stroke()
+  } else {
+    ctx.fillStyle = color
+    ctx.fill()
+    ctx.lineWidth = Math.max(1.5, ratio)
+    ctx.strokeStyle = '#ffffff'
+    ctx.stroke()
+  }
+  return { sx, sy, radius }
+}
+
 function drawMap () {
   if (!mapDirty && activeScreen !== 'map') return
   mapDirty = false
@@ -288,72 +469,77 @@ function drawMap () {
   const width = canvas.width
   const height = canvas.height
   const self = state && state.self
-  ctx.clearRect(0, 0, width, height)
-  ctx.fillStyle = cssColor('--md-sys-color-surface-container-low', '#181d19')
-  ctx.fillRect(0, 0, width, height)
-
   const origin = worldToScreen(self ? self.x : 0, self ? self.z : 0, self)
   const scale = blockScale()
   const left = (self ? self.x : 0) + (0 - origin.sx) / scale
   const right = (self ? self.x : 0) + (width - origin.sx) / scale
   const top = (self ? self.z : 0) + (0 - origin.sy) / scale
   const bottom = (self ? self.z : 0) + (height - origin.sy) / scale
+  ctx.clearRect(0, 0, width, height)
+  ctx.fillStyle = cssColor('--md-sys-color-surface-container-low', '#181d19')
+  ctx.fillRect(0, 0, width, height)
+  drawBiomes(ctx, self, scale)
+  scheduleBiomes({ left, right, top, bottom })
 
   const ratio = pixelRatio()
   ctx.lineWidth = ratio
   ctx.strokeStyle = cssColor('--md-sys-color-outline-variant', '#3e4941')
-  ctx.globalAlpha = 0.45
-  ctx.beginPath()
-  for (let x = Math.floor(left / 16) * 16; x <= right; x += 16) {
-    const sx = worldToScreen(x, 0, self).sx
-    ctx.moveTo(sx, 0)
-    ctx.lineTo(sx, height)
+  ctx.globalAlpha = biomeTile ? 0.22 : 0.45
+  if (16 * scale >= 4 * ratio) {
+    ctx.beginPath()
+    for (let x = Math.floor(left / 16) * 16; x <= right; x += 16) {
+      const sx = worldToScreen(x, 0, self).sx
+      ctx.moveTo(sx, 0)
+      ctx.lineTo(sx, height)
+    }
+    for (let z = Math.floor(top / 16) * 16; z <= bottom; z += 16) {
+      const sy = worldToScreen(0, z, self).sy
+      ctx.moveTo(0, sy)
+      ctx.lineTo(width, sy)
+    }
+    ctx.stroke()
   }
-  for (let z = Math.floor(top / 16) * 16; z <= bottom; z += 16) {
-    const sy = worldToScreen(0, z, self).sy
-    ctx.moveTo(0, sy)
-    ctx.lineTo(width, sy)
-  }
-  ctx.stroke()
   ctx.globalAlpha = 1
 
-  ctx.fillStyle = cssColor('--md-sys-color-on-surface-variant', '#bdc9c0')
-  ctx.font = `${12 * ratio}px Roboto, sans-serif`
-  ctx.fillText('N', width / 2 - 4 * ratio, 22 * ratio)
-
   const players = (state && state.players) || []
+  const occupied = []
+  const fontPx = pinFontPx(ratio)
+  const north = 'N'
+  drawNameplate(
+    ctx,
+    north,
+    Math.round(width / 2 - pinTextWidth(ctx, north, fontPx) / 2),
+    Math.round(10 * ratio),
+    fontPx,
+    occupied
+  )
+
   for (const player of players) {
     if (!player.hasPosition) continue
     const point = worldToScreen(player.x, player.z, self)
-    ctx.beginPath()
-    ctx.arc(point.sx, point.sy, (player.hidden ? 7 : 8) * ratio, 0, Math.PI * 2)
-    if (player.hidden) {
-      ctx.strokeStyle = player.color
-      ctx.lineWidth = 2 * ratio
-      ctx.stroke()
-    } else {
-      ctx.fillStyle = player.color
-      ctx.fill()
-    }
-    ctx.fillStyle = cssColor('--md-sys-color-on-surface', '#dee4dd')
-    ctx.font = `${13 * ratio}px Roboto, sans-serif`
-    ctx.fillText(player.name || 'Player', point.sx + 12 * ratio, point.sy + 4 * ratio)
+    if (point.sx < -48 || point.sy < -48 || point.sx > width + 48 || point.sy > height + 48) continue
+    const pin = drawPlayerPin(ctx, point, player.color, player.hidden, ratio)
+    const label = player.hidden ? (player.name || 'Player') + ' hidden' : (player.name || 'Player')
+    drawNameplate(ctx, label, pin.sx + pin.radius + fontPx * 0.35, pin.sy - fontPx / 2, fontPx, occupied)
   }
 
   if (self) {
     const here = worldToScreen(self.x, self.z, self)
     const yaw = (self.yaw * Math.PI) / 180
     const nose = 16 * ratio
-    ctx.fillStyle = cssColor('--md-sys-color-primary', '#89d7a6')
+    const pin = drawPlayerPin(ctx, here, cssColor('--md-sys-color-primary', '#89d7a6'), false, ratio)
+    ctx.lineCap = 'round'
+    ctx.strokeStyle = '#141414'
+    ctx.lineWidth = Math.max(4, ratio * 3)
     ctx.beginPath()
-    ctx.arc(here.sx, here.sy, 9 * ratio, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.strokeStyle = cssColor('--md-sys-color-on-primary', '#003920')
-    ctx.lineWidth = 2 * ratio
-    ctx.beginPath()
-    ctx.moveTo(here.sx, here.sy)
-    ctx.lineTo(here.sx + Math.sin(-yaw) * nose, here.sy + Math.cos(yaw) * nose)
+    ctx.moveTo(pin.sx, pin.sy)
+    ctx.lineTo(pin.sx + Math.sin(-yaw) * nose, pin.sy + Math.cos(yaw) * nose)
     ctx.stroke()
+    ctx.strokeStyle = '#ffffff'
+    ctx.lineWidth = Math.max(2, ratio * 1.5)
+    ctx.stroke()
+    const you = state && state.username ? state.username : 'You'
+    drawNameplate(ctx, you, pin.sx + pin.radius + fontPx * 0.35, pin.sy - fontPx / 2, fontPx, [])
   }
 }
 

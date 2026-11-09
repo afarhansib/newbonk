@@ -11,8 +11,11 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
 COPY index.js ./
-COPY lib ./lib
+COPY vendor ./vendor
+COPY native ./native
 COPY scripts ./scripts
+RUN bash scripts/build-biome.sh
+COPY lib ./lib
 COPY web ./web
 
 ENV NODE_ENV=production
