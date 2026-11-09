@@ -747,7 +747,7 @@ function scheduleTerrain (bounds) {
   clearTimeout(terrainTimer)
   terrainTimer = setTimeout(() => {
     requestTerrain({ key, cx: cx0, cz: cz0, sx, sz })
-  }, 200)
+  }, 80)
 }
 
 async function requestTerrain (job) {
