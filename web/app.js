@@ -18,6 +18,11 @@ const healthBar = document.getElementById('health-bar')
 const healthLabel = document.getElementById('health-label')
 const sessionLine = document.getElementById('session-line')
 const sessionLast = document.getElementById('session-last')
+const controlStart = document.getElementById('control-start')
+const controlStop = document.getElementById('control-stop')
+const controlRestart = document.getElementById('control-restart')
+const controlError = document.getElementById('control-error')
+const controlLog = document.getElementById('control-log')
 const farmTotal = document.getElementById('farm-total')
 const farmList = document.getElementById('farm-list')
 const farmEmpty = document.getElementById('farm-empty')
@@ -192,8 +197,12 @@ function render () {
   botName.textContent = text(state.username, 'newbonk')
   worldName.textContent = text(state.worldName, 'Not in a world')
 
-  statusChip.textContent = state.status === 'online' ? 'Online' : state.status === 'connecting' ? 'Connecting' : 'Offline'
-  statusChip.className = 'chip ' + (state.status || 'offline')
+  statusChip.textContent = state.control && state.control.desired === 'stopped'
+    ? 'Stopped'
+    : state.status === 'online' ? 'Online' : state.status === 'connecting' ? 'Connecting' : 'Offline'
+  statusChip.className = 'chip ' + (state.control && state.control.desired === 'stopped'
+    ? 'stopped'
+    : (state.status || 'offline'))
 
   if (state.self) {
     coords.textContent = formatCoord(state.self.x) + '  ' + formatCoord(state.self.y) + '  ' + formatCoord(state.self.z)
@@ -210,6 +219,7 @@ function render () {
   healthBar.style.width = health == null ? '0%' : Math.min(100, (health / maxHealth) * 100) + '%'
   healthLabel.textContent = health == null ? 'Health —' : 'Health ' + (Number.isInteger(health) ? health : health.toFixed(1)) + ' / ' + maxHealth
   renderSession()
+  renderControl()
   renderFarm()
 
   dimension.textContent = text(state.dimension, '—')
@@ -233,7 +243,9 @@ function formatDuration (ms) {
 }
 
 function renderSession () {
-  if (state.status === 'online' && state.onlineSince) {
+  if (state.control && state.control.desired === 'stopped' && state.status !== 'online') {
+    sessionLine.textContent = 'Stopped'
+  } else if (state.status === 'online' && state.onlineSince) {
     const started = Date.parse(state.onlineSince)
     sessionLine.textContent = 'Online ' + formatDuration(Date.now() - started)
   } else if (state.status === 'connecting') {
@@ -249,6 +261,52 @@ function renderSession () {
     sessionLast.textContent = ''
   }
 }
+
+let controlBusy = false
+
+function renderControl () {
+  const running = !state.control || state.control.desired !== 'stopped'
+  controlStart.hidden = running
+  controlStop.hidden = !running
+  controlRestart.hidden = !running
+  const lines = state.logs || []
+  controlLog.textContent = lines.length
+    ? lines.map((line) => line.text).join('\n')
+    : 'Waiting for the bot.'
+}
+
+async function sendControl (action) {
+  if (controlBusy) return
+  controlBusy = true
+  controlError.hidden = true
+  controlStart.disabled = true
+  controlStop.disabled = true
+  controlRestart.disabled = true
+  try {
+    const res = await fetch('/api/control' + authQuery(), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: 'Bearer ' + token } : {})
+      },
+      body: JSON.stringify({ action })
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data.error || 'The bot did not change')
+  } catch (err) {
+    controlError.hidden = false
+    controlError.textContent = err.message
+  } finally {
+    controlBusy = false
+    controlStart.disabled = false
+    controlStop.disabled = false
+    controlRestart.disabled = false
+  }
+}
+
+controlStart.addEventListener('click', () => sendControl('start'))
+controlStop.addEventListener('click', () => sendControl('stop'))
+controlRestart.addEventListener('click', () => sendControl('restart'))
 
 function renderFarm () {
   const farm = state.farm || { total: 0, mobs: [] }

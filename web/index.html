@@ -72,6 +72,12 @@
                 <p id="health-label" class="health-label">Health —</p>
                 <p id="session-line" class="health-label">Offline</p>
                 <p id="session-last" class="health-label" hidden></p>
+                <div class="control-row">
+                  <button type="button" id="control-start" class="filled">Start</button>
+                  <button type="button" id="control-stop" class="tonal">Stop</button>
+                  <button type="button" id="control-restart" class="tonal">Restart</button>
+                </div>
+                <p id="control-error" class="lock-error" hidden></p>
               </div>
             </article>
 
@@ -85,6 +91,11 @@
               </dl>
             </article>
           </div>
+
+          <article class="card">
+            <p class="card-label">Log</p>
+            <pre id="control-log" class="control-log">Waiting for the bot.</pre>
+          </article>
 
           <article class="card">
             <div class="card-head">

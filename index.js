@@ -23,10 +23,12 @@ const { attachSkinHotSwap, liveSoftReconnectEnabled } = require('./lib/skin-hot-
 const { attachResourcePackDownload } = require('./lib/resource-pack-download')
 const { createDashboardState } = require('./lib/dashboard-state')
 const { startDashboard } = require('./lib/dashboard-server')
+const { createDesiredState } = require('./lib/bot-control')
 
 loadDotEnv()
 
-const { log, alert, close: closeLog } = createLogger(__dirname)
+const logger = createLogger(__dirname)
+const { log, alert, close: closeLog } = logger
 const reconnectPolicy = createReconnectPolicy()
 
 const host = process.env.HOST || '127.0.0.1'
@@ -62,6 +64,7 @@ function onMsaCode (data) {
   log(data.message)
   log('Open:', data.verification_uri)
   log('Enter code:', data.user_code)
+  dashboard.note(`Sign in at ${data.verification_uri} with code ${data.user_code}`)
 }
 
 let client
@@ -76,7 +79,16 @@ const watchdog = createWatchdog({
 })
 
 const dashboard = createDashboardState({ username, host, port, projectRoot: __dirname })
-const dashboardServer = startDashboard(dashboard, { log, projectRoot: __dirname })
+const desired = createDesiredState(__dirname)
+dashboard.setPanel({
+  control: () => ({ desired: desired.get() }),
+  logs: () => logger.tail()
+})
+const dashboardServer = startDashboard(dashboard, {
+  log,
+  projectRoot: __dirname,
+  control: { start: () => startBot(), stop: () => stopBot(), restart: () => restartBot() }
+})
 
 function touchActivity () {
   watchdog.touch()
@@ -89,7 +101,10 @@ function clearReconnectTimer () {
   }
 }
 
+let holdReconnect = false
+
 function scheduleReconnect (reason, { delayMs } = {}) {
+  if (desired.get() !== 'running' || holdReconnect) return
   if (reconnectTimer) return
 
   const isSkinLive = reason === 'skin-live'
@@ -125,6 +140,10 @@ function forceReconnect (reason) {
 }
 
 async function connect () {
+  if (desired.get() !== 'running') {
+    dashboard.setStatus('offline')
+    return
+  }
   try {
     await loadVanillaLang(__dirname, log)
   } catch (err) {
@@ -176,12 +195,18 @@ async function connect () {
 
   log(`Auth cache: ${profilesFolder}`)
 
+  if (desired.get() !== 'running') {
+    dashboard.setStatus('offline')
+    return
+  }
+
   let skinData
   try {
     skinData = loadSkinData(__dirname, { log })
   } catch (err) {
     log('Skin error:', err.message)
-    process.exit(1)
+    dashboard.setStatus('offline')
+    return
   }
   if (!skinData) {
     log('No data/skins/<profile>.json — login uses library default skin (often Steve-like). See .env.example SKIN_*')
@@ -215,6 +240,11 @@ async function connect () {
     })
   } else {
     Object.assign(clientOptions, { raknetBackend })
+  }
+
+  if (desired.get() !== 'running') {
+    dashboard.setStatus('offline')
+    return
   }
 
   client = bedrock.createClient(clientOptions)
@@ -318,20 +348,72 @@ async function connect () {
     log('Error:', err.message || err)
   })
 
-  client.on('close', () => {
+  const current = client
+  current.on('close', () => {
     log('Connection closed')
     dashboard.note('Connection closed')
     dashboard.markDisconnect('Connection closed', { fallback: true })
     sessionWatchdog?.stop()
     sessionWatchdog = null
-    client = null
+    if (client === current) client = null
     if (suppressReconnect) {
       suppressReconnect = false
       log('Auto-reconnect suppressed for this disconnect')
       return
     }
-    if (!intentionalClose) scheduleReconnect('close')
+    if (!intentionalClose && !holdReconnect && desired.get() === 'running') scheduleReconnect('close')
   })
+}
+
+function haltSession () {
+  clearReconnectTimer()
+  sessionWatchdog?.stop()
+  sessionWatchdog = null
+  if (!client) {
+    dashboard.setStatus('offline')
+    return Promise.resolve()
+  }
+  holdReconnect = true
+  const current = client
+  return new Promise((resolve) => {
+    let settled = false
+    const finish = () => {
+      if (settled) return
+      settled = true
+      holdReconnect = false
+      intentionalClose = false
+      if (client === current) client = null
+      dashboard.setStatus('offline')
+      resolve()
+    }
+    current.once('close', finish)
+    setTimeout(finish, 4000)
+    intentionalClose = true
+    try {
+      current.disconnect('Stopped from dashboard')
+    } catch {
+      try { current.close() } catch { finish() }
+    }
+  })
+}
+
+function startBot () {
+  desired.set('running')
+  if (client) return Promise.resolve()
+  return connect().catch((err) => {
+    log('Connect failed:', err.message)
+  })
+}
+
+function stopBot () {
+  desired.set('stopped')
+  return haltSession()
+}
+
+async function restartBot () {
+  desired.set('running')
+  await haltSession()
+  return startBot()
 }
 
 attachGracefulShutdown({
@@ -346,7 +428,9 @@ attachGracefulShutdown({
   }
 })
 
-connect().catch((err) => {
-  log('Fatal:', err.message)
-  process.exit(1)
-})
+if (desired.get() === 'running') {
+  connect().catch((err) => log('Connect failed:', err.message))
+} else {
+  log('Dashboard is up. The bot stays stopped until you press Start.')
+  dashboard.setStatus('offline')
+}

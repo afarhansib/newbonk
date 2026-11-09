@@ -174,6 +174,42 @@ h1 {
 
 .filled:active { filter: brightness(0.92); }
 
+.control-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.control-row .filled,
+.control-row .tonal {
+  margin-top: 0;
+  height: 40px;
+  padding: 0 16px;
+}
+
+.tonal {
+  border: 0;
+  border-radius: var(--md-sys-shape-button);
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  font-weight: 500;
+}
+
+.tonal:disabled,
+.filled:disabled { opacity: 0.5; }
+
+.control-log {
+  margin: 0;
+  max-height: 160px;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
 .app {
   height: 100dvh;
   display: flex;
@@ -262,6 +298,11 @@ h1 {
 .chip.offline {
   background: var(--md-sys-color-error-container);
   color: var(--md-sys-color-on-error-container);
+}
+
+.chip.stopped {
+  background: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface-variant);
 }
 
 .body {
