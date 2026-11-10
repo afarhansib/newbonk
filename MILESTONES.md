@@ -62,7 +62,7 @@ Minecraft Bedrock **AFK bot** (Nethernet BDS) → later **VPS / SaaS** for frien
 - [ ] **Loot glance** — folded into **Full inventory** below.
 - [ ] **Safe deploy** — `scripts/deploy-docker.sh` rsyncs with `--delete` over `data/` and `.env`. That can wipe the VPS data dir and switch the Xbox account (`yotbu` cache key vs `sayaafkjuga`). Exclude `data/` from delete, and do not replace `.env` unless asked.
 - [ ] **Blob cache** — the disk map is instant, but every join still re-requests every section. Turn on Bedrock blob cache only after a real-client capture. A wrong `client_cache_status` kicks the bot.
-- [ ] **Chat file** — `data/dashboard-chat.json` keeps 10000 lines and is rewritten on every line. Rotate or cap it before the panel gets heavy.
+- [ ] **Chat file** — done as SQLite (`data/dashboard-chat.sqlite`). Each line is one insert. The old JSON is imported once and renamed `.imported`. The open tab keeps the latest 100 lines and loads older pages when you scroll up.
 
 ### Hands, look, and the world
 
@@ -111,7 +111,7 @@ The panel can already say, walk by chat command, and draw a flat roof. This set 
 | `lib/resource-pack-download.js` | Pack download + cache |
 | `lib/glyph-pack.js` | Glyph sheets for the web chat |
 | `web/` | Dashboard UI |
-| `data/dashboard-chat.json` | Last 10000 dashboard chat lines |
+| `data/dashboard-chat.sqlite` | Every chat line. The panel shows the latest 100 and loads older on scroll. |
 | `data/lang/en_US.lang` | Vanilla language (cached download) |
 | `data/resource-packs/` | Cached server packs |
 | `lib/shutdown.js` | SIGINT/SIGTERM graceful disconnect |

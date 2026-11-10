@@ -42,6 +42,7 @@ const commandSave = document.getElementById('command-save')
 const commandError = document.getElementById('command-error')
 const chatLog = document.getElementById('chat-log')
 const chatEmpty = document.getElementById('chat-empty')
+const chatScroll = document.getElementById('chat-scroll')
 const chatForm = document.getElementById('chat-form')
 const chatInput = document.getElementById('chat-input')
 const chatError = document.getElementById('chat-error')
@@ -486,6 +487,12 @@ commandForm.addEventListener('submit', (event) => {
 let glyphPages = new Map()
 let glyphKey = ''
 let glyphSheets = new Map()
+let glyphRev = 0
+let chatLines = []
+let chatGlyph = -1
+let mapChatPaint = ''
+let olderBusy = false
+let olderDone = false
 
 function applyGlyphPages (pages) {
   const list = pages || []
@@ -532,6 +539,7 @@ function loadGlyphSheet (page, entry) {
   image.onload = () => {
     if (glyphSheets.get(page) !== job) return
     job.cells = sliceGlyphSheet(image, entry.columns || 16, entry.rows || 16)
+    glyphRev++
     if (state) renderChat()
   }
   image.onerror = () => {
@@ -724,34 +732,95 @@ function appendGlyph (parent, code) {
     appendChatRun(parent, String.fromCodePoint(code), blankStyle())
   }
 }
+function chatItem (line) {
+  const item = document.createElement('li')
+  const body = document.createElement('p')
+  appendChatText(body, line.text)
+  const time = document.createElement('time')
+  time.dateTime = line.at
+  time.textContent = formatTime(line.at)
+  item.append(body, time)
+  return item
+}
+
+function mergeChatFeed (feed) {
+  const lines = feed || []
+  if (!chatLines.length) {
+    chatLines = lines.slice()
+    return chatLines.slice()
+  }
+  const lastId = chatLines[chatLines.length - 1].id || 0
+  const fresh = lines.filter((line) => line.id > lastId)
+  if (fresh.length) chatLines.push(...fresh)
+  return fresh
+}
+
 function renderChat () {
-  const lines = state.chat || []
-  chatEmpty.hidden = lines.length > 0
-  fillChatList(chatLog, lines, document.getElementById('chat-scroll'))
+  const fresh = mergeChatFeed(state.chat || [])
+  chatEmpty.hidden = chatLines.length > 0
+  const rebuilt = chatGlyph !== glyphRev
+  if (rebuilt) {
+    chatGlyph = glyphRev
+    fillChatList(chatLog, chatLines, chatScroll)
+  } else if (!chatLog.childElementCount && chatLines.length) {
+    fillChatList(chatLog, chatLines, chatScroll)
+  } else if (fresh.length && fresh.length !== chatLines.length) {
+    const stick = chatScroll.scrollHeight - chatScroll.scrollTop - chatScroll.clientHeight < 80
+    for (const line of fresh) chatLog.append(chatItem(line))
+    if (stick) chatScroll.scrollTop = chatScroll.scrollHeight
+  }
   renderMapChat()
 }
 
 function fillChatList (list, lines, scrollEl) {
-  const stick = !scrollEl || scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 64
   list.replaceChildren()
-  for (const line of lines) {
-    const item = document.createElement('li')
-    const body = document.createElement('p')
-    appendChatText(body, line.text)
-    const time = document.createElement('time')
-    time.dateTime = line.at
-    time.textContent = formatTime(line.at)
-    item.append(body, time)
-    list.append(item)
-  }
-  if (stick && scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight
+  for (const line of lines) list.append(chatItem(line))
+  if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight
 }
+
+async function loadOlderChat () {
+  const oldest = chatLines[0]
+  if (!oldest || olderBusy || olderDone) return
+  olderBusy = true
+  const params = new URLSearchParams({ before: String(oldest.id), limit: '200' })
+  if (token) params.set('token', token)
+  try {
+    const res = await fetch('/api/chat?' + params, {
+      headers: token ? { Authorization: 'Bearer ' + token } : {}
+    })
+    const data = await res.json().catch(() => ({}))
+    const older = data.lines || []
+    if (!res.ok || !older.length) {
+      olderDone = true
+      return
+    }
+    chatLines = older.concat(chatLines)
+    const before = chatScroll.scrollHeight
+    const frag = document.createDocumentFragment()
+    for (const line of older) frag.append(chatItem(line))
+    chatLog.prepend(frag)
+    chatScroll.scrollTop += chatScroll.scrollHeight - before
+  } catch {
+    olderDone = false
+  } finally {
+    olderBusy = false
+  }
+}
+
+chatScroll.addEventListener('scroll', () => {
+  if (chatScroll.scrollTop < 40) loadOlderChat()
+})
 
 function renderMapChat () {
   mapChat.hidden = !showChat
-  mapChatEmpty.hidden = !showChat || (state && state.chat && state.chat.length > 0)
-  if (!showChat || !state) return
-  fillChatList(mapChatLog, (state.chat || []).slice(-40), mapChatScroll)
+  const lines = chatLines.slice(-40)
+  mapChatEmpty.hidden = !showChat || lines.length > 0
+  if (!showChat) return
+  const last = lines[lines.length - 1]
+  const paint = glyphRev + ':' + lines.length + ':' + (last ? last.id : '')
+  if (paint === mapChatPaint && mapChatLog.childElementCount === lines.length) return
+  mapChatPaint = paint
+  fillChatList(mapChatLog, lines, mapChatScroll)
 }
 
 function scrollChat () {
@@ -1322,4 +1391,7 @@ mapStage.addEventListener('wheel', (event) => {
 }, { passive: false })
 
 requestAnimationFrame(frame)
+setInterval(() => {
+  if (state && state.status === 'online') renderSession()
+}, 1000)
 unlock()
