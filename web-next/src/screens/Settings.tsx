@@ -1,5 +1,6 @@
 import { createEffect, createSignal } from 'solid-js'
 import AboutDialog from '../components/AboutDialog'
+import CardTitle from '../components/CardTitle'
 import { postJson, state } from '../store'
 
 function commandSummary () {
@@ -45,11 +46,11 @@ export default function SettingsScreen () {
   return (
     <div class="settings-screen">
       <md-filled-card class="card">
-        <p class="card-label">Log</p>
+        <CardTitle title="Log" />
         <pre class="control-log">{state()?.logs?.length ? state()!.logs.map((line) => line.text).join('\n') : 'Waiting for the bot.'}</pre>
       </md-filled-card>
       <md-filled-card class="card">
-        <p class="card-label">Commands</p>
+        <CardTitle title="Commands" />
         <p class="muted">{commandSummary()}</p>
         <form class="command-form" onSubmit={save}>
           <md-outlined-text-field label="Master gamertag" value={master()} onInput={(event) => setMaster((event.currentTarget as HTMLInputElement).value)} />
@@ -57,11 +58,11 @@ export default function SettingsScreen () {
           <md-filled-tonal-button type="submit">Save</md-filled-tonal-button>
         </form>
         {error() && <p class="error">{error()}</p>}
-        <p class="empty">Set master on a player from Status. A typed gamertag still matches servers that show it. When chat uses a nickname or badge, the bot learns that from the player's name tag.</p>
+        <p class="empty">A typed gamertag still matches servers that show it. When chat uses a nickname or badge, the bot learns that from the player's name tag.</p>
       </md-filled-card>
 
       <md-filled-card class="card">
-        <p class="card-label">About</p>
+        <CardTitle title="About" />
         <p class="muted">Credits for fonts, chat glyphs, and the biome map.</p>
         <div class="row">
           <md-filled-tonal-button onClick={() => setAboutOpen(true)}>About newbonk</md-filled-tonal-button>

@@ -295,8 +295,37 @@ main.main-pane {
   margin-bottom: 12px;
 }
 .card-grid { display: grid; gap: 12px; }
-.card-label { margin: 0 0 8px; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--md-sys-color-on-surface-variant); }
-.card-head { display: flex; justify-content: space-between; align-items: baseline; }
+.card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  margin: 0 0 12px;
+  min-height: 20px;
+}
+.card-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.card-meta {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.card-label {
+  margin: 0 0 12px;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--md-sys-color-on-surface-variant);
+}
 .coords { margin: 0; font-size: 28px; letter-spacing: 0.04em; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .facts { margin: 0; display: flex; flex-direction: column; gap: 10px; }
@@ -312,17 +341,34 @@ main.main-pane {
   font-size: 12px;
 }
 md-linear-progress { width: 100%; margin: 8px 0; }
-md-list { --md-list-item-one-line-container-height: 56px; background: transparent; padding: 0; }
-.avatar {
-  width: 40px;
-  height: 40px;
-  border-radius: 20px;
+/* M3 list: 56 one-line / 72 two-line. Inside cards we drop side padding and use denser rows. */
+md-list {
+  background: transparent;
+  padding: 0;
+  --md-list-item-one-line-container-height: 48px;
+  --md-list-item-two-line-container-height: 56px;
+  --md-list-item-top-space: 4px;
+  --md-list-item-bottom-space: 4px;
+  --md-list-item-leading-space: 0;
+  --md-list-item-trailing-space: 0;
+  --md-list-item-leading-element-trailing-space: 12px;
+}
+.dense-list md-list-item {
+  min-height: 0;
+}
+.pixel-pin-slot {
+  width: 24px;
+  height: 24px;
   display: grid;
   place-items: center;
-  color: #102017;
-  font-weight: 500;
 }
-.person-actions { display: flex; align-items: center; gap: 8px; }
+.pixel-pin {
+  display: block;
+  width: 24px;
+  height: 24px;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
 .command-form { display: grid; gap: 12px; }
 
 .map-stage { position: relative; flex: 1; min-height: 0; touch-action: none; background: var(--md-sys-color-surface-container-low); }

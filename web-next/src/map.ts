@@ -1,3 +1,4 @@
+import { drawPixelPin } from './pixel-pin'
 import { token } from './store'
 import type { DashState, Pose } from './types'
 
@@ -317,25 +318,11 @@ export class WorldMap {
     const step = 2 * Math.max(1, ratio)
     const sx = Math.round(point.sx)
     const sy = Math.round(point.sy)
-    const size = 8
-    const cut = 1
-    const thickness = hidden ? 1 : 0
-    const originX = Math.round(sx - (size * step) / 2)
-    const originY = Math.round(sy - (size * step) / 2)
-    ctx.fillStyle = color
-    for (let row = 0; row < size; row++) {
-      const inset = row < cut ? cut - row : row >= size - cut ? row - (size - 1 - cut) : 0
-      for (let col = inset; col < size - inset; col++) {
-        if (thickness > 0) {
-          const inner = size - 2
-          const ir = row - 1
-          const ic = col - 1
-          if (ir >= 0 && ir < inner && ic >= 0 && ic < inner) continue
-        }
-        ctx.fillRect(originX + col * step, originY + row * step, step, step)
-      }
-    }
-    return { sx, sy, radius: (size * step) / 2 }
+    const span = 8 * step
+    const originX = Math.round(sx - span / 2)
+    const originY = Math.round(sy - span / 2)
+    drawPixelPin(ctx, originX, originY, color, hidden, step)
+    return { sx, sy, radius: span / 2 }
   }
 
   private drawBiomes (ctx: CanvasRenderingContext2D, state: DashState | null, self: Pose | null, blockPx: number) {

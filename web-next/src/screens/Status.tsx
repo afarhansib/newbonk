@@ -1,4 +1,6 @@
 import { createSignal, For, Show } from 'solid-js'
+import CardTitle from '../components/CardTitle'
+import PixelPin from '../components/PixelPin'
 import { postJson, sessionText, state } from '../store'
 import type { Player } from '../types'
 
@@ -51,7 +53,7 @@ export default function StatusScreen () {
     <div class="status-screen">
       <div class="card-grid">
         <md-filled-card class="card">
-          <p class="card-label">You</p>
+          <CardTitle title="You" />
           <p class="coords">{state()?.self ? formatCoord(state()!.self!.x) + '  ' + formatCoord(state()!.self!.y) + '  ' + formatCoord(state()!.self!.z) : '—'}</p>
           <p class="muted">{state()?.self ? 'Yaw ' + Math.round(state()!.self!.yaw) + '° · ' + (state()!.self!.onGround ? 'on ground' : 'in the air') : 'Waiting for spawn'}</p>
           <md-linear-progress
@@ -72,7 +74,7 @@ export default function StatusScreen () {
           {controlError() && <p class="error">{controlError()}</p>}
         </md-filled-card>
         <md-filled-card class="card">
-          <p class="card-label">World</p>
+          <CardTitle title="World" />
           <dl class="facts">
             <div><dt>Dimension</dt><dd>{state()?.dimension || '—'}</dd></div>
             <div><dt>Game mode</dt><dd>{state()?.gamemode || '—'}</dd></div>
@@ -82,9 +84,31 @@ export default function StatusScreen () {
         </md-filled-card>
       </div>
       <md-filled-card class="card">
-        <div class="card-head"><p class="card-label">Farm</p><p class="muted">{state()?.farm?.total || 0}</p></div>
+        <CardTitle title="Players" meta={state()?.players?.length || 0} />
+        <Show when={!state()?.players?.length}><p class="empty">Nobody else is on the player list yet.</p></Show>
+        <md-list class="dense-list">
+          <For each={state()?.players || []}>{(player) => (
+            <md-list-item>
+              <span slot="start" class="pixel-pin-slot">
+                <PixelPin
+                  color={player.self ? 'var(--md-sys-color-primary)' : (player.color || '#89d7a6')}
+                  hidden={player.hidden}
+                  label={player.name || 'Player'}
+                />
+              </span>
+              <div slot="headline">{player.name || 'Player'}</div>
+              <div slot="supporting-text">{formatDistance(player.distance) + ' · ' + placeLabel(player)}</div>
+              <Show when={player.master}>
+                <div slot="trailing-supporting-text">master</div>
+              </Show>
+            </md-list-item>
+          )}</For>
+        </md-list>
+      </md-filled-card>
+      <md-filled-card class="card">
+        <CardTitle title="Farm" meta={state()?.farm?.total || 0} />
         <Show when={!state()?.farm?.mobs?.length}><p class="empty">No mobs have died in view yet.</p></Show>
-        <md-list>
+        <md-list class="dense-list">
           <For each={state()?.farm?.mobs || []}>{(mob) => (
             <md-list-item>
               <div slot="headline">{mob.name || mob.type || 'Unknown'}</div>
@@ -95,26 +119,6 @@ export default function StatusScreen () {
         <Show when={state()?.farm?.since && state()?.farm?.total}>
           <p class="muted">Since {new Date(state()!.farm.since!).toLocaleString(undefined, { hourCycle: 'h23' })}</p>
         </Show>
-      </md-filled-card>
-      <md-filled-card class="card">
-        <div class="card-head"><p class="card-label">Players</p><p class="muted">{state()?.players?.length || 0}</p></div>
-        <Show when={!state()?.players?.length}><p class="empty">Nobody else is on the player list yet.</p></Show>
-        <md-list>
-          <For each={state()?.players || []}>{(player) => (
-            <md-list-item>
-              <span
-                slot="start"
-                class="avatar"
-                style={{ background: player.self ? 'var(--md-sys-color-primary)' : (player.color || '#89d7a6') }}
-              >
-                {(player.name || '?').slice(0, 1).toUpperCase()}
-              </span>
-              <div slot="headline">{player.name || 'Player'}</div>
-              <div slot="supporting-text">{formatDistance(player.distance)}</div>
-              <md-assist-chip slot="end">{player.master ? 'master · ' + placeLabel(player) : placeLabel(player)}</md-assist-chip>
-            </md-list-item>
-          )}</For>
-        </md-list>
       </md-filled-card>
     </div>
   )
