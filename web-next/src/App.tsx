@@ -1,4 +1,5 @@
-import { createEffect, createSignal, onMount, Show } from 'solid-js'
+import { createEffect, onMount, Show, type ParentProps } from 'solid-js'
+import { useLocation, useNavigate } from '@solidjs/router'
 import '@material/web/button/filled-button.js'
 import '@material/web/button/filled-tonal-button.js'
 import '@material/web/chips/assist-chip.js'
@@ -16,29 +17,20 @@ import LockScreen from './components/LockScreen'
 import NavIcon from './components/NavIcon'
 import NavigationBar from './components/NavigationBar'
 import NavigationRail from './components/NavigationRail'
-import AboutScreen from './screens/About'
-import ChatScreen from './screens/Chat'
-import MapScreen from './screens/Map'
-import StatusScreen from './screens/Status'
+import { DESTINATIONS, MAIN, pathFor, screenFromPath, type Screen } from './routes'
 import { lockError, state, unlock, unlocked } from './store'
 
-type Screen = 'status' | 'map' | 'chat' | 'about'
-const MAIN: Array<Exclude<Screen, 'about'>> = ['status', 'map', 'chat']
-
-const DESTINATIONS = MAIN.map((id) => ({
-  id,
-  label: labelFor(id),
-  icon: id
-}))
-
-export default function App () {
-  const [screen, setScreen] = createSignal<Screen>('status')
+export default function App (props: ParentProps) {
+  const location = useLocation()
+  const navigate = useNavigate()
 
   onMount(() => { void unlock() })
   createEffect(() => syncChat(state()))
 
+  const screen = () => screenFromPath(location.pathname) || 'status'
+
   function go (name: Screen) {
-    setScreen(name)
+    navigate(pathFor(name))
   }
 
   const chip = () => {
@@ -87,10 +79,7 @@ export default function App () {
             onSelect={(id) => go(id as Screen)}
           />
           <main class={screen() === 'map' || screen() === 'chat' ? 'main-flush' : 'main-pane'}>
-            <Show when={screen() === 'status'}><StatusScreen /></Show>
-            <Show when={screen() === 'map'}><MapScreen active={screen() === 'map'} /></Show>
-            <Show when={screen() === 'chat'}><ChatScreen /></Show>
-            <Show when={screen() === 'about'}><AboutScreen /></Show>
+            {props.children}
           </main>
         </div>
         <NavigationBar
@@ -101,10 +90,4 @@ export default function App () {
       </div>
     </Show>
   )
-}
-
-function labelFor (name: Exclude<Screen, 'about'>) {
-  if (name === 'status') return 'Status'
-  if (name === 'map') return 'Map'
-  return 'Chat'
 }

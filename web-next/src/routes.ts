@@ -1,0 +1,29 @@
+export type Screen = 'status' | 'map' | 'chat' | 'about'
+
+export const MAIN: Array<Exclude<Screen, 'about'>> = ['status', 'map', 'chat']
+
+export const DESTINATIONS = MAIN.map((id) => ({
+  id,
+  label: labelFor(id),
+  icon: id,
+  path: '/' + id
+}))
+
+export function labelFor (name: Exclude<Screen, 'about'>) {
+  if (name === 'status') return 'Status'
+  if (name === 'map') return 'Map'
+  return 'Chat'
+}
+
+export function screenFromPath (pathname: string): Screen | null {
+  const path = pathname.replace(/\/+$/, '') || '/'
+  if (path === '/' || path === '/status') return 'status'
+  if (path === '/map') return 'map'
+  if (path === '/chat') return 'chat'
+  if (path === '/about') return 'about'
+  return null
+}
+
+export function pathFor (screen: Screen) {
+  return '/' + screen
+}

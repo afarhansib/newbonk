@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@material/web": "^2.2.0",
+    "@solidjs/router": "^1.0.1",
     "solid-js": "^1.9.9"
   },
   "devDependencies": {
