@@ -40,7 +40,7 @@ Minecraft Bedrock **AFK bot** (Nethernet BDS) → later **VPS / SaaS** for frien
 
 ## In progress / ops
 
-- [ ] Run stable AFK on bonk (watch reconnect + 30m idle)
+- [ ] Run stable AFK on bonk (watch reconnect + 30m idle). Image is up as `newbonk-bot`; panel is `http://<bonk>:8787/`.
 - [ ] Document which `AUTH_PROFILE` is active in `.env` on server vs local
 
 ## Backlog
@@ -48,6 +48,14 @@ Minecraft Bedrock **AFK bot** (Nethernet BDS) → later **VPS / SaaS** for frien
 - [x] **Farm tally** — Status card counts mobs whose health hits 0 (or `death_animation`) in view, once per `unique_id`, split by type. Saved in `data/farm-stats.json`.
 - [x] **Session line** — Status shows how long this spawn has been online, and the last disconnect (`data/dashboard-session.json`). A kick is kept when the socket close follows it.
 - [x] **Chunk cache** — this server sends `level_chunk` without blocks (`sub_chunk_count` 0), so the bot asks for each section. The top block of every column is saved under `data/chunks/<seed>/` and drawn on the map over the seed biome. Colors are flat swatches from the block name, not game textures. A restart shows the saved copy before the new sections arrive.
+- [x] **Web control** — one Node process keeps the dashboard up. Start / Stop / Restart live in `data/control.json`. Stop disconnects and does not reconnect. A crash or SIGTERM still exits the panel with the process.
+- [x] **Shown name** — header, map pin, and self row use the Xbox `displayName` after login (`data/account.json`), not the `USERNAME` cache key.
+- [x] **Self on the player list** — online bot is the first row, tagged you. The map keeps the single facing pin.
+- [x] **Chat master** — Commands card and a Set master button. Saved in `data/settings.json` (overrides `MASTER` and `COMMAND_PREFIX`). Match is gamertag, Xbox id, or the name-tag badge learned from `add_player` / `set_entity_data`. A player who has never entered simulation distance saves the gamertag and Xbox id only; the badge is filled the first time they come close. This server's chat has no gamertag and no Xbox id, so the badge is what matches. Prefix defaults to `!`.
+- [ ] **Master badge picker** — later, not needed now. A dashboard page of stored unique chat nametags, so a badge can be pointed at directly. The current Set master button is enough.
+- [ ] **Phone notice** — later. Checking the website on the phone is enough for now. A sticky ongoing Android notification needs a small native foreground service, not a native rewrite of this dashboard; tapping it would open the web panel. Web Push can send an ordinary dismissible ping with no app, and Android may delay or drop it.
+- [ ] **Farm rate** — kills per minute and a reset on the farm card. Later.
+- [ ] **Panel stays up if the bot process dies** — Docker `unless-stopped` brings both back, but while Node is down the phone cannot press Start. A parent that only serves the dashboard, with the bot as a child, would fix that.
 - [ ] **M2** — Friends beta (manual billing, shared VPS)
 - [ ] **M3–M5** — SaaS (multi-tenant workers, Stripe, dashboard) — see original effort estimate in chat
 - [ ] **Relay / debug proxy** — generalise `scripts/trade-sniff.js`; still hard on **Nethernet** upstream; skin = `player_skin` / cache / server `disable-custom-skins`
@@ -65,8 +73,12 @@ Minecraft Bedrock **AFK bot** (Nethernet BDS) → later **VPS / SaaS** for frien
 | `lib/auto-respawn.js` | Death → delayed respawn packets |
 | `lib/chat-log.js` | Chat text, colors, vanilla `en_US.lang` |
 | `lib/chat-send.js` | Dashboard say + `command_request` |
-| `lib/dashboard-state.js` | Session snapshot + persistent chat log |
-| `lib/dashboard-server.js` | Dashboard HTTP / SSE |
+| `lib/dashboard-state.js` | Session snapshot, players, chunks, persistent chat |
+| `lib/dashboard-server.js` | Dashboard HTTP / SSE, `/api/control`, `/api/settings` |
+| `lib/bot-control.js` | Desired run/stop (`data/control.json`) and saved gamertag |
+| `lib/bot-settings.js` | Chat master, prefix, Xbox id, name-tag badge (`data/settings.json`) |
+| `lib/farm-tally.js` | Mob deaths by type (`data/farm-stats.json`) |
+| `lib/chunk-store.js` | Top-down chunk cache (`data/chunks/<seed>/`) |
 | `lib/resource-pack-download.js` | Pack download + cache |
 | `lib/glyph-pack.js` | Glyph sheets for the web chat |
 | `web/` | Dashboard UI |
@@ -118,3 +130,5 @@ ssh bonk 'cd /root/newbonk && docker compose logs -f --tail=50'
 | 2026-11-10 | **Packs + chat** — chunk download and cache, vanilla lang, `§` colors, say/`/command`, persistent dashboard chat with connection lines |
 | 2026-11-10 | **Farm tally + session** — mob deaths by type on Status, online time and last disconnect. Spawn warning waits 30s |
 | 2026-11-10 | **Real map** — cached chunk columns drawn over the seed biome. Flat block colors, not textures |
+| 2026-11-10 | **Panel control, gamertag, self row, chat master** — Start/Stop while the dashboard stays up, Xbox display name, bot listed as you, master + prefix. Badge comes from the name tag. Later: badge picker, phone notice, farm rate, panel that survives a dead bot process |
+| 2026-11-10 | **bonk** — this build is running in Docker (`newbonk-bot`). Account cache is `sayaafkjuga`. Old remote `.env` had cache key `yotbu` and no dashboard. Remote `data/` was updated without deleting files that exist only there. |
