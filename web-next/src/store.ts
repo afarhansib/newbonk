@@ -1,0 +1,73 @@
+import { createSignal } from 'solid-js'
+import { api, authQuery, readToken, rememberToken } from './api'
+import type { ChatLine, DashState } from './types'
+
+const [token, setToken] = createSignal(readToken())
+const [state, setState] = createSignal<DashState | null>(null)
+const [lockError, setLockError] = createSignal('')
+const [unlocked, setUnlocked] = createSignal(false)
+const [now, setNow] = createSignal(Date.now())
+
+let source: EventSource | null = null
+
+setInterval(() => setNow(Date.now()), 1000)
+
+export { token, state, lockError, unlocked, now }
+
+export function sessionText (): string {
+  const snap = state()
+  if (!snap) return 'Offline'
+  if (snap.control?.desired === 'stopped' && snap.status !== 'online') return 'Stopped'
+  if (snap.status === 'online' && snap.onlineSince) {
+    return 'Online ' + formatDuration(now() - Date.parse(snap.onlineSince))
+  }
+  if (snap.status === 'connecting') return 'Connecting'
+  return 'Offline'
+}
+
+function formatDuration (ms: number) {
+  const seconds = Math.max(0, Math.floor(ms / 1000))
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  const rest = seconds % 60
+  if (hours) return hours + 'h ' + minutes + 'm'
+  if (minutes) return minutes + 'm ' + rest + 's'
+  return rest + 's'
+}
+
+function openStream () {
+  source?.close()
+  source = new EventSource('/api/events' + authQuery(token()))
+  source.onmessage = (event) => {
+    setState(JSON.parse(event.data))
+  }
+}
+
+export async function unlock (next = token()) {
+  setToken(next)
+  setLockError('')
+  try {
+    const res = await fetch('/api/state' + authQuery(next), { cache: 'no-store' })
+    if (res.status === 401) {
+      setUnlocked(false)
+      setLockError(next ? 'That token was refused.' : '')
+      return
+    }
+    if (!res.ok) throw new Error('status ' + res.status)
+    rememberToken(next)
+    setState(await res.json())
+    setUnlocked(true)
+    openStream()
+  } catch (err) {
+    setUnlocked(false)
+    setLockError(err instanceof Error ? err.message : 'The dashboard did not answer.')
+  }
+}
+
+export function postJson (path: string, body: unknown) {
+  return api(token(), path, { method: 'POST', body: JSON.stringify(body) })
+}
+
+export function olderChat (before: number) {
+  return api<{ lines: ChatLine[] }>(token(), '/api/chat?before=' + before + '&limit=100')
+}

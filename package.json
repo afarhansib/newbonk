@@ -27,6 +27,8 @@
     "skin:live": "node scripts/skin-live.js",
     "trade:sniff": "node scripts/trade-sniff.js",
     "biome:build": "bash scripts/build-biome.sh",
+    "dev:web": "npm --prefix web-next run dev",
+    "build:web": "npm --prefix web-next run build",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "dependencies": {

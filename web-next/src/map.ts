@@ -1,0 +1,504 @@
+import { token } from './store'
+import type { DashState, Pose } from './types'
+
+interface Bounds { left: number; right: number; top: number; bottom: number }
+interface BiomeTile {
+  x: number
+  z: number
+  step: number
+  sx: number
+  sz: number
+  seed: string
+  dim: string
+  canvas: HTMLCanvasElement
+}
+interface TerrainTile {
+  cx: number
+  cz: number
+  sx: number
+  sz: number
+  dimension: string
+  canvas: HTMLCanvasElement
+}
+
+const TERRAIN_CAP = 24
+
+function cssColor (name: string, fallback: string) {
+  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+  return value || fallback
+}
+
+export class WorldMap {
+  private pxPerBlock = 4
+  private panX = 0
+  private panZ = 0
+  dirty = true
+  private frameId = 0
+  private biomeTile: BiomeTile | null = null
+  private biomeKey = ''
+  private biomeTimer = 0
+  private biomeRequest = 0
+  private terrainTile: TerrainTile | null = null
+  private terrainKey = ''
+  private terrainTimer = 0
+  private terrainRequest = 0
+  private pointers = new Map<number, { x: number; y: number }>()
+  private pinch: { dist: number; scale: number } | null = null
+
+  constructor (
+    private canvas: HTMLCanvasElement,
+    private stage: HTMLElement,
+    private live: () => DashState | null,
+    private active: () => boolean,
+    private showSim: () => boolean
+  ) {}
+
+  start () {
+    this.resize()
+    const loop = () => {
+      this.draw()
+      this.frameId = requestAnimationFrame(loop)
+    }
+    this.frameId = requestAnimationFrame(loop)
+    this.stage.addEventListener('pointerdown', this.onDown)
+    this.stage.addEventListener('pointermove', this.onMove)
+    this.stage.addEventListener('pointerup', this.onUp)
+    this.stage.addEventListener('pointercancel', this.onUp)
+    this.stage.addEventListener('wheel', this.onWheel, { passive: false })
+    document.fonts.load('32px Habbo').then(() => { this.dirty = true })
+  }
+
+  stop () {
+    cancelAnimationFrame(this.frameId)
+    this.stage.removeEventListener('pointerdown', this.onDown)
+    this.stage.removeEventListener('pointermove', this.onMove)
+    this.stage.removeEventListener('pointerup', this.onUp)
+    this.stage.removeEventListener('pointercancel', this.onUp)
+    this.stage.removeEventListener('wheel', this.onWheel)
+  }
+
+  resize = () => {
+    const rect = this.stage.getBoundingClientRect()
+    const ratio = this.pixelRatio()
+    const width = Math.max(1, Math.floor(rect.width * ratio))
+    const height = Math.max(1, Math.floor(rect.height * ratio))
+    if (this.canvas.width !== width || this.canvas.height !== height) {
+      this.canvas.width = width
+      this.canvas.height = height
+    }
+    this.dirty = true
+  }
+
+  zoomIn () { this.setZoom(this.pxPerBlock * 1.25) }
+  zoomOut () { this.setZoom(this.pxPerBlock / 1.25) }
+  recenter () {
+    this.panX = 0
+    this.panZ = 0
+    this.dirty = true
+  }
+
+  private pixelRatio () {
+    return Math.min(window.devicePixelRatio || 1, 2)
+  }
+
+  private blockScale () {
+    return this.pxPerBlock * this.pixelRatio()
+  }
+
+  private setZoom (next: number) {
+    const clamped = Math.min(28, Math.max(0.08, next))
+    if (clamped === this.pxPerBlock) return
+    const factor = clamped / this.pxPerBlock
+    this.panX *= factor
+    this.panZ *= factor
+    this.pxPerBlock = clamped
+    this.dirty = true
+  }
+
+  private worldToScreen (x: number, z: number, self: Pose | null) {
+    const scale = this.blockScale()
+    return {
+      sx: this.canvas.width / 2 + this.panX + (x - (self ? self.x : 0)) * scale,
+      sy: this.canvas.height / 2 + this.panZ + (z - (self ? self.z : 0)) * scale
+    }
+  }
+
+  private onDown = (event: PointerEvent) => {
+    if ((event.target as Element).closest?.('.map-tools, .map-chat, button, input, form')) return
+    this.stage.setPointerCapture(event.pointerId)
+    this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+    if (this.pointers.size === 2) {
+      const [a, b] = [...this.pointers.values()]
+      this.pinch = { dist: Math.hypot(a.x - b.x, a.y - b.y) || 1, scale: this.pxPerBlock }
+    }
+  }
+
+  private onMove = (event: PointerEvent) => {
+    const previous = this.pointers.get(event.pointerId)
+    if (!previous) return
+    const next = { x: event.clientX, y: event.clientY }
+    this.pointers.set(event.pointerId, next)
+    const ratio = this.pixelRatio()
+    if (this.pointers.size === 1) {
+      this.panX += (next.x - previous.x) * ratio
+      this.panZ += (next.y - previous.y) * ratio
+      this.dirty = true
+      return
+    }
+    if (this.pointers.size === 2 && this.pinch) {
+      const [a, b] = [...this.pointers.values()]
+      const dist = Math.hypot(a.x - b.x, a.y - b.y) || 1
+      this.setZoom(this.pinch.scale * (dist / this.pinch.dist))
+    }
+  }
+
+  private onUp = (event: PointerEvent) => {
+    this.pointers.delete(event.pointerId)
+    if (this.pointers.size < 2) this.pinch = null
+  }
+
+  private onWheel = (event: WheelEvent) => {
+    if ((event.target as Element).closest?.('.map-chat, input')) return
+    event.preventDefault()
+    this.setZoom(this.pxPerBlock * (event.deltaY > 0 ? 1 / 1.1 : 1.1))
+  }
+
+  private draw () {
+    if (!this.dirty && !this.active()) return
+    this.dirty = false
+    if (!this.active()) return
+    const ctx = this.canvas.getContext('2d')
+    if (!ctx) return
+    const state = this.live()
+    const self = state?.self || null
+    const width = this.canvas.width
+    const height = this.canvas.height
+    const origin = this.worldToScreen(self ? self.x : 0, self ? self.z : 0, self)
+    const scale = this.blockScale()
+    const bounds = {
+      left: (self ? self.x : 0) + (0 - origin.sx) / scale,
+      right: (self ? self.x : 0) + (width - origin.sx) / scale,
+      top: (self ? self.z : 0) + (0 - origin.sy) / scale,
+      bottom: (self ? self.z : 0) + (height - origin.sy) / scale
+    }
+    ctx.clearRect(0, 0, width, height)
+    ctx.fillStyle = cssColor('--md-sys-color-surface-container-low', '#181d19')
+    ctx.fillRect(0, 0, width, height)
+    this.drawBiomes(ctx, state, self, scale)
+    this.drawTerrain(ctx, state, self, scale)
+    this.scheduleBiomes(state, bounds)
+    this.scheduleTerrain(state, bounds)
+    const ratio = this.pixelRatio()
+    ctx.lineWidth = ratio
+    ctx.strokeStyle = cssColor('--md-sys-color-outline-variant', '#3e4941')
+    ctx.globalAlpha = this.biomeTile ? 0.22 : 0.45
+    if (16 * scale >= 4 * ratio) {
+      ctx.beginPath()
+      for (let x = Math.floor(bounds.left / 16) * 16; x <= bounds.right; x += 16) {
+        const sx = this.worldToScreen(x, 0, self).sx
+        ctx.moveTo(sx, 0)
+        ctx.lineTo(sx, height)
+      }
+      for (let z = Math.floor(bounds.top / 16) * 16; z <= bounds.bottom; z += 16) {
+        const sy = this.worldToScreen(0, z, self).sy
+        ctx.moveTo(0, sy)
+        ctx.lineTo(width, sy)
+      }
+      ctx.stroke()
+    }
+    ctx.globalAlpha = 1
+    if (this.showSim()) this.drawSim(ctx, self, ratio, bounds)
+    this.drawPins(ctx, state, self, ratio, width, height)
+  }
+
+  private drawSim (ctx: CanvasRenderingContext2D, self: Pose | null, ratio: number, view: Bounds) {
+    const state = this.live()
+    if (!self || state?.chunkRadius == null) return
+    const radius = state.chunkRadius
+    const cx = Math.floor(self.x / 16)
+    const cz = Math.floor(self.z / 16)
+    const inside = (dx: number, dz: number) => Math.abs(dx) + Math.abs(dz) <= radius
+    const grid: number[][] = []
+    const edge: number[][] = []
+    for (let dz = -radius; dz <= radius; dz++) {
+      const span = radius - Math.abs(dz)
+      for (let dx = -span; dx <= span; dx++) {
+        const x0 = (cx + dx) * 16
+        const z0 = (cz + dz) * 16
+        if (x0 + 16 < view.left || x0 > view.right || z0 + 16 < view.top || z0 > view.bottom) continue
+        const x1 = x0 + 16
+        const z1 = z0 + 16
+        const side = (ndx: number, ndz: number, ax: number, az: number, bx: number, bz: number) => {
+          (inside(ndx, ndz) ? grid : edge).push([ax, az, bx, bz])
+        }
+        side(dx, dz - 1, x0, z0, x1, z0)
+        side(dx, dz + 1, x0, z1, x1, z1)
+        side(dx - 1, dz, x0, z0, x0, z1)
+        side(dx + 1, dz, x1, z0, x1, z1)
+      }
+    }
+    this.strokeLines(ctx, self, grid, Math.max(4, ratio * 3), Math.max(2, ratio * 1.5))
+    this.strokeLines(ctx, self, edge, Math.max(7, ratio * 5), Math.max(4, ratio * 3))
+  }
+
+  private strokeLines (ctx: CanvasRenderingContext2D, self: Pose | null, segments: number[][], halo: number, core: number) {
+    if (!segments.length) return
+    ctx.beginPath()
+    for (const [ax, az, bx, bz] of segments) {
+      const from = this.worldToScreen(ax, az, self)
+      const to = this.worldToScreen(bx, bz, self)
+      ctx.moveTo(Math.round(from.sx) + 0.5, Math.round(from.sy) + 0.5)
+      ctx.lineTo(Math.round(to.sx) + 0.5, Math.round(to.sy) + 0.5)
+    }
+    ctx.lineCap = 'square'
+    ctx.strokeStyle = '#111111'
+    ctx.lineWidth = halo
+    ctx.stroke()
+    ctx.strokeStyle = '#ffffff'
+    ctx.lineWidth = core
+    ctx.stroke()
+  }
+
+  private drawPins (ctx: CanvasRenderingContext2D, state: DashState | null, self: Pose | null, ratio: number, width: number, height: number) {
+    const occupied: { x: number; y: number; w: number; h: number }[] = []
+    const fontPx = 32 * Math.max(1, ratio)
+    this.drawNameplate(ctx, 'N', Math.round(width / 2 - this.textWidth(ctx, 'N', fontPx) / 2), Math.round(10 * ratio), fontPx, occupied)
+    for (const player of state?.players || []) {
+      if (player.self || !player.hasPosition) continue
+      const point = this.worldToScreen(player.x, player.z, self)
+      if (point.sx < -48 || point.sy < -48 || point.sx > width + 48 || point.sy > height + 48) continue
+      const pin = this.drawPin(ctx, point, player.color || '#89d7a6', player.hidden, ratio)
+      const label = player.hidden ? (player.name || 'Player') + ' hidden' : (player.name || 'Player')
+      this.drawNameplate(ctx, label, pin.sx + pin.radius + fontPx * 0.35, pin.sy - fontPx / 2, fontPx, occupied)
+    }
+    if (!self) return
+    const here = this.worldToScreen(self.x, self.z, self)
+    const yaw = (self.yaw * Math.PI) / 180
+    const nose = 16 * ratio
+    const pin = this.drawPin(ctx, here, cssColor('--md-sys-color-primary', '#89d7a6'), false, ratio)
+    ctx.lineCap = 'round'
+    ctx.strokeStyle = '#141414'
+    ctx.lineWidth = Math.max(4, ratio * 3)
+    ctx.beginPath()
+    ctx.moveTo(pin.sx, pin.sy)
+    ctx.lineTo(pin.sx + Math.sin(-yaw) * nose, pin.sy + Math.cos(yaw) * nose)
+    ctx.stroke()
+    ctx.strokeStyle = '#ffffff'
+    ctx.lineWidth = Math.max(2, ratio * 1.5)
+    ctx.stroke()
+    this.drawNameplate(ctx, state?.username || 'You', pin.sx + pin.radius + fontPx * 0.35, pin.sy - fontPx / 2, fontPx, [])
+  }
+
+  private textWidth (ctx: CanvasRenderingContext2D, text: string, px: number) {
+    ctx.font = `${px}px Habbo, monospace`
+    ctx.textBaseline = 'top'
+    return ctx.measureText(text).width
+  }
+
+  private drawNameplate (ctx: CanvasRenderingContext2D, text: string, x: number, y: number, px: number, occupied: { x: number; y: number; w: number; h: number }[]) {
+    const width = this.textWidth(ctx, text, px)
+    const pad = Math.max(3, Math.round(px / 6))
+    const plate = { x: x - pad, y: y - pad, w: width + pad * 2, h: px + pad * 2 }
+    for (const other of occupied) {
+      if (plate.x < other.x + other.w && plate.x + plate.w > other.x && plate.y < other.y + other.h && plate.y + plate.h > other.y) return
+    }
+    occupied.push(plate)
+    ctx.font = `${px}px Habbo, monospace`
+    ctx.textBaseline = 'top'
+    ctx.lineJoin = 'round'
+    ctx.lineWidth = Math.max(3, Math.round(px / 10))
+    ctx.strokeStyle = '#111111'
+    ctx.strokeText(text, x, y)
+    ctx.fillStyle = '#ffffff'
+    ctx.fillText(text, x, y)
+  }
+
+  private drawPin (ctx: CanvasRenderingContext2D, point: { sx: number; sy: number }, color: string, hidden: boolean, ratio: number) {
+    const step = 2 * Math.max(1, ratio)
+    const sx = Math.round(point.sx)
+    const sy = Math.round(point.sy)
+    const size = 8
+    const cut = 1
+    const thickness = hidden ? 1 : 0
+    const originX = Math.round(sx - (size * step) / 2)
+    const originY = Math.round(sy - (size * step) / 2)
+    ctx.fillStyle = color
+    for (let row = 0; row < size; row++) {
+      const inset = row < cut ? cut - row : row >= size - cut ? row - (size - 1 - cut) : 0
+      for (let col = inset; col < size - inset; col++) {
+        if (thickness > 0) {
+          const inner = size - 2
+          const ir = row - 1
+          const ic = col - 1
+          if (ir >= 0 && ir < inner && ic >= 0 && ic < inner) continue
+        }
+        ctx.fillRect(originX + col * step, originY + row * step, step, step)
+      }
+    }
+    return { sx, sy, radius: (size * step) / 2 }
+  }
+
+  private drawBiomes (ctx: CanvasRenderingContext2D, state: DashState | null, self: Pose | null, blockPx: number) {
+    const tile = this.biomeTile
+    if (!tile || !state) return
+    if (tile.seed !== state.seed || tile.dim !== (state.dimension || 'overworld')) {
+      this.biomeTile = null
+      return
+    }
+    const origin = this.worldToScreen(tile.x, tile.z, self)
+    ctx.imageSmoothingEnabled = false
+    ctx.drawImage(tile.canvas, origin.sx, origin.sy, tile.sx * tile.step * blockPx, tile.sz * tile.step * blockPx)
+  }
+
+  private drawTerrain (ctx: CanvasRenderingContext2D, state: DashState | null, self: Pose | null, blockPx: number) {
+    const tile = this.terrainTile
+    if (!tile || !state) return
+    if (tile.dimension !== state.dimension) {
+      this.terrainTile = null
+      return
+    }
+    const origin = this.worldToScreen(tile.cx * 16, tile.cz * 16, self)
+    ctx.imageSmoothingEnabled = false
+    ctx.drawImage(tile.canvas, origin.sx, origin.sy, tile.sx * 16 * blockPx, tile.sz * 16 * blockPx)
+  }
+
+  private scheduleBiomes (state: DashState | null, bounds: Bounds) {
+    const seed = state?.seed
+    const dim = state?.dimension || 'overworld'
+    if (!seed || seed === '0') {
+      this.biomeTile = null
+      return
+    }
+    const span = Math.max(bounds.right - bounds.left, bounds.bottom - bounds.top, 1)
+    let scale = 256
+    for (const step of [4, 16, 64, 256]) {
+      if (span / step <= 200) {
+        scale = step
+        break
+      }
+    }
+    const x = Math.floor(bounds.left / scale) * scale
+    const z = Math.floor(bounds.top / scale) * scale
+    const sx = Math.max(1, Math.min(256, Math.ceil((bounds.right - x) / scale) + 1))
+    const sz = Math.max(1, Math.min(256, Math.ceil((bounds.bottom - z) / scale) + 1))
+    const key = [seed, dim, x, z, sx, sz, scale].join(':')
+    if (key === this.biomeKey) return
+    this.biomeKey = key
+    clearTimeout(this.biomeTimer)
+    this.biomeTimer = window.setTimeout(() => { void this.requestBiomes({ x, z, sx, sz, scale, seed, dim }) }, 200)
+  }
+
+  private async requestBiomes (job: { x: number; z: number; sx: number; sz: number; scale: number; seed: string; dim: string }) {
+    const id = ++this.biomeRequest
+    const params = new URLSearchParams({ x: String(job.x), z: String(job.z), sx: String(job.sx), sz: String(job.sz), scale: String(job.scale) })
+    const value = token()
+    if (value) params.set('token', value)
+    const res = await fetch('/api/biomes?' + params).catch(() => null)
+    if (!res || id !== this.biomeRequest || res.status === 204 || !res.ok) return
+    const buf = await res.arrayBuffer()
+    if (id !== this.biomeRequest || buf.byteLength < 24) return
+    const view = new DataView(buf)
+    const sx = view.getInt32(12, true)
+    const sz = view.getInt32(16, true)
+    if (sx < 1 || sz < 1 || 24 + sx * sz * 3 > buf.byteLength) return
+    const rgb = new Uint8Array(buf, 24, sx * sz * 3)
+    const sheet = document.createElement('canvas')
+    sheet.width = sx
+    sheet.height = sz
+    const ictx = sheet.getContext('2d')!
+    const image = ictx.createImageData(sx, sz)
+    for (let i = 0, p = 0; i < sx * sz; i++, p += 3) {
+      image.data[i * 4] = rgb[p]
+      image.data[i * 4 + 1] = rgb[p + 1]
+      image.data[i * 4 + 2] = rgb[p + 2]
+      image.data[i * 4 + 3] = 255
+    }
+    ictx.putImageData(image, 0, 0)
+    this.biomeTile = {
+      x: view.getInt32(0, true),
+      z: view.getInt32(4, true),
+      step: view.getInt32(8, true),
+      sx,
+      sz,
+      seed: job.seed,
+      dim: job.dim,
+      canvas: sheet
+    }
+    this.dirty = true
+  }
+
+  private scheduleTerrain (state: DashState | null, bounds: Bounds) {
+    if (!state || state.status === 'offline') return
+    let cx0 = Math.floor(bounds.left / 16)
+    let cz0 = Math.floor(bounds.top / 16)
+    let cx1 = Math.floor(bounds.right / 16)
+    let cz1 = Math.floor(bounds.bottom / 16)
+    if (cx1 - cx0 + 1 > TERRAIN_CAP) {
+      const mid = Math.floor((cx0 + cx1) / 2)
+      cx0 = mid - Math.floor(TERRAIN_CAP / 2)
+      cx1 = cx0 + TERRAIN_CAP - 1
+    }
+    if (cz1 - cz0 + 1 > TERRAIN_CAP) {
+      const mid = Math.floor((cz0 + cz1) / 2)
+      cz0 = mid - Math.floor(TERRAIN_CAP / 2)
+      cz1 = cz0 + TERRAIN_CAP - 1
+    }
+    const sx = cx1 - cx0 + 1
+    const sz = cz1 - cz0 + 1
+    const key = [state.terrainRev || 0, state.dimension || '', cx0, cz0, sx, sz].join(':')
+    if (key === this.terrainKey) return
+    this.terrainKey = key
+    clearTimeout(this.terrainTimer)
+    this.terrainTimer = window.setTimeout(() => { void this.requestTerrain(cx0, cz0, sx, sz) }, 80)
+  }
+
+  private async requestTerrain (cx: number, cz: number, sx: number, sz: number) {
+    const id = ++this.terrainRequest
+    const params = new URLSearchParams({ cx: String(cx), cz: String(cz), sx: String(sx), sz: String(sz) })
+    const value = token()
+    if (value) params.set('token', value)
+    const res = await fetch('/api/terrain?' + params).catch(() => null)
+    if (!res || id !== this.terrainRequest || !res.ok) return
+    const buf = await res.arrayBuffer()
+    if (id !== this.terrainRequest || buf.byteLength < 16) return
+    const view = new DataView(buf)
+    const tileSx = view.getInt32(8, true)
+    const tileSz = view.getInt32(12, true)
+    if (tileSx < 1 || tileSz < 1) return
+    const sheet = document.createElement('canvas')
+    sheet.width = tileSx * 16
+    sheet.height = tileSz * 16
+    const ictx = sheet.getContext('2d')!
+    const image = ictx.createImageData(sheet.width, sheet.height)
+    const bytes = new Uint8Array(buf)
+    let offset = 16
+    for (let dz = 0; dz < tileSz; dz++) {
+      for (let dx = 0; dx < tileSx; dx++) {
+        if (offset >= bytes.length) return
+        const present = bytes[offset++]
+        if (!present) continue
+        if (offset + 256 * 4 > bytes.length) return
+        for (let z = 0; z < 16; z++) {
+          for (let x = 0; x < 16; x++) {
+            const pixel = ((dz * 16 + z) * sheet.width + (dx * 16 + x)) * 4
+            image.data[pixel] = bytes[offset]
+            image.data[pixel + 1] = bytes[offset + 1]
+            image.data[pixel + 2] = bytes[offset + 2]
+            image.data[pixel + 3] = bytes[offset + 3]
+            offset += 4
+          }
+        }
+      }
+    }
+    ictx.putImageData(image, 0, 0)
+    this.terrainTile = {
+      cx: view.getInt32(0, true),
+      cz: view.getInt32(4, true),
+      sx: tileSx,
+      sz: tileSz,
+      dimension: this.live()?.dimension || '',
+      canvas: sheet
+    }
+    this.dirty = true
+  }
+}
