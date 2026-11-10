@@ -32,7 +32,7 @@ Minecraft Bedrock **AFK bot** (Nethernet BDS) → later **VPS / SaaS** for frien
   - Local test: `HOST=127.0.0.1` `PORT=19132`, `PACKET_DEBUG=1` to see corrections
 - [x] **Essentials** — auto respawn (`lib/auto-respawn.js`), chat log (`lib/chat-log.js`), graceful Ctrl+C leave (`lib/shutdown.js`)
 - [x] **Skins (settled for now)** — capture `player_skin` → `data/skins/captured/`; `npm run skin:pick` / `skin:use` → login JWT in `data/skins/<profile>.json`. **Most reliable:** pick skin **before** `npm start`. **While online:** `!skin <key>` or `skin:pick` sends wardrobe `player_skin`, persists active file, then **soft reconnect** (`SKIN_LIVE_SOFT_RECONNECT`, **5s** re-login via `SKIN_LIVE_RECONNECT_MS` — faster reconnect often shows **Steve**). Some captures still **invisible or Steve** (BDS trust / `profile_hash` / persona hybrid); works on real client ≠ guaranteed on bot. No true dressing-room live swap without reconnect on this stack yet.
-- [x] **Dashboard** — mobile Material 3 panel (`web/`, SSE `/api/events`): status, player map, seed biome map (cubiomes-bedrock, surface y=63), chat. Habbo labels. Glyph name-marks from the server pack (middle 16px of each cell, drawn at 2×, transparent sides trimmed). Minecraft `§` colors.
+- [x] **Dashboard** — Solid + Material Web panel (`web-next/`, SSE `/api/events`): status, player map, seed biome map (cubiomes-bedrock, surface y=63), chat. Habbo labels. Glyph name-marks from the server pack (middle 16px of each cell, drawn at 2×, transparent sides trimmed). Minecraft `§` colors.
 - [x] **Resource packs** — chunk download on 1.26.60 (`content_identity_version`, status string `downloading` / `downloadingfinished` / `resourcepackstackfinished`). Saved under `data/resource-packs/`. **Cache:** same id+version zip is reused; only a new pack is downloaded.
 - [x] **Chat** — JSON `rawtext`, vanilla `en_US.lang` (`data/lang/en_US.lang`, fetched from the MCBVanilla pack), dashboard composer. A line is chat; a line starting with `/` is `command_request` with `version: "latest"` (the string `52` makes 1.26 close the connection).
 - [x] **Dashboard chat log** — `data/dashboard-chat.json` keeps the last 100 lines across reconnects. Connection lines (connecting, joined, spawned, kicked, closed, reconnect) are gray rows in that same log.
@@ -70,7 +70,7 @@ The panel can already say, walk by chat command, and draw a flat roof. This set 
 
 - [ ] **1. Full inventory** — the whole inventory on the dashboard, not a one-line loot count. Icons come from the server resource pack the bot already downloaded (item atlas). Where a texture cannot be mapped, fall back to an automated snapshot from a real client. Replaces the short loot glance.
 - [ ] **2. Dashboard movement** — walk, stop, yaw, and the saved home spot from the panel, not only from chat (`-w` and the home anchor). Hold-to-move matches a finger on the phone.
-- [ ] **3. Real UI framework** — replace the hand-rolled `web/app.js` and Material 3 CSS with a component framework and Material Web. The HTTP and SSE API stay.
+- [x] **3. Real UI framework** — Solid + TypeScript + Material Web in `web-next/` (served at `/`). The HTTP and SSE API stay.
 - [ ] **4. Follow master** — path to the master and stop when they stop. The disk map is only the top block, so a walk needs the loaded sections and must not cut through the farm glass.
 - [ ] **5. Hold to mine** — keep the break action held on the block the bot is looking at, for mining AFK. Needs the crosshair on that block, and a pick in the hotbar, before the hold starts.
 - [ ] **6. Trade reroller** — open a villager, show the offers, and reroll when they are wrong. `scripts/trade-sniff.js` already watched the real client's trade packets. The bot still has to send the use and the job-site break itself.
@@ -110,7 +110,7 @@ The panel can already say, walk by chat command, and draw a flat roof. This set 
 | `lib/chunk-store.js` | Top-down chunk cache (`data/chunks/<seed>/`) |
 | `lib/resource-pack-download.js` | Pack download + cache |
 | `lib/glyph-pack.js` | Glyph sheets for the web chat |
-| `web/` | Dashboard UI |
+| `web-next/` | Dashboard UI (Vite + Solid; `npm run build:web`) |
 | `data/dashboard-chat.sqlite` | Every chat line. The panel shows the latest 100 and loads older on scroll. |
 | `data/lang/en_US.lang` | Vanilla language (cached download) |
 | `data/resource-packs/` | Cached server packs |

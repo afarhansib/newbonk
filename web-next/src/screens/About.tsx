@@ -4,7 +4,7 @@ export default function AboutScreen () {
       <md-filled-card class="card">
         <p class="card-label">About</p>
         <h2>newbonk</h2>
-        <p>A Bedrock bot dashboard. This is the Solid panel. The original page is still at the site root.</p>
+        <p>A Bedrock bot dashboard built with Solid and Material Web.</p>
       </md-filled-card>
       <md-filled-card class="card">
         <p class="card-label">Map labels</p>

@@ -10,13 +10,18 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
+COPY web-next/package.json web-next/package-lock.json ./web-next/
+RUN npm --prefix web-next ci
+
 COPY index.js ./
 COPY vendor ./vendor
 COPY native ./native
 COPY scripts ./scripts
 RUN bash scripts/build-biome.sh
 COPY lib ./lib
-COPY web ./web
+COPY web-next ./web-next
+RUN npm --prefix web-next run build \
+  && rm -rf web-next/node_modules
 
 ENV NODE_ENV=production
 
