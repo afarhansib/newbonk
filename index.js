@@ -24,6 +24,7 @@ const { attachResourcePackDownload } = require('./lib/resource-pack-download')
 const { createDashboardState } = require('./lib/dashboard-state')
 const { startDashboard } = require('./lib/dashboard-server')
 const { createDesiredState, readGamertag, writeGamertag } = require('./lib/bot-control')
+const { createBotSettings } = require('./lib/bot-settings')
 
 loadDotEnv()
 
@@ -78,11 +79,13 @@ const watchdog = createWatchdog({
   onStale: (reason) => forceReconnect(reason)
 })
 
+const settings = createBotSettings(__dirname)
 const dashboard = createDashboardState({
   username: readGamertag(__dirname) || username,
   host,
   port,
-  projectRoot: __dirname
+  projectRoot: __dirname,
+  settings
 })
 const desired = createDesiredState(__dirname)
 dashboard.setPanel({
@@ -288,7 +291,7 @@ async function connect () {
   attachClientReadyHandshake(client, syncOpts)
   const movement = attachWorldSync(client, syncOpts)
   dashboard.attach(client, { movement, log })
-  attachChatCommands(client, { log, movement })
+  attachChatCommands(client, { log, movement, settings })
   attachAutoRespawn(client, syncOpts)
   attachChatLog(client, { log, projectRoot: __dirname })
   attachSkinCapture(client, { log, projectRoot: __dirname })
@@ -296,6 +299,7 @@ async function connect () {
     log,
     projectRoot: __dirname,
     profile: process.env.AUTH_PROFILE || username,
+    settings,
     onLiveSkinApplied ({ reason, captureKey }) {
       if (!liveSoftReconnectEnabled()) return
       if (!['chat', 'swap.signal', 'queued'].includes(reason)) return

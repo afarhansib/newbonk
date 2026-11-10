@@ -108,6 +108,24 @@
           </article>
 
           <article class="card">
+            <p class="card-label">Commands</p>
+            <p id="command-summary" class="muted">No master yet.</p>
+            <form id="command-form" class="command-form">
+              <label class="field">
+                <span>Master gamertag</span>
+                <input id="command-master" type="text" maxlength="64" autocomplete="off" placeholder="Exact gamertag">
+              </label>
+              <label class="field">
+                <span>Prefix</span>
+                <input id="command-prefix" type="text" maxlength="8" autocomplete="off" placeholder="!" spellcheck="false">
+              </label>
+              <button type="submit" class="tonal" id="command-save">Save</button>
+            </form>
+            <p id="command-error" class="lock-error" hidden></p>
+            <p class="empty">Set master on a player. A typed gamertag still matches servers that show it. When chat uses a nickname or badge, the bot learns that from the player's name tag.</p>
+          </article>
+
+          <article class="card">
             <div class="card-head">
               <p class="card-label">Players</p>
               <p id="player-count" class="muted">0</p>

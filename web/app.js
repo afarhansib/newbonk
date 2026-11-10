@@ -34,6 +34,12 @@ const serverEl = document.getElementById('server')
 const playerList = document.getElementById('player-list')
 const playerCount = document.getElementById('player-count')
 const playerEmpty = document.getElementById('player-empty')
+const commandSummary = document.getElementById('command-summary')
+const commandForm = document.getElementById('command-form')
+const commandMaster = document.getElementById('command-master')
+const commandPrefix = document.getElementById('command-prefix')
+const commandSave = document.getElementById('command-save')
+const commandError = document.getElementById('command-error')
 const chatLog = document.getElementById('chat-log')
 const chatEmpty = document.getElementById('chat-empty')
 const chatForm = document.getElementById('chat-form')
@@ -184,12 +190,17 @@ function formatDistance (blocks) {
   return Math.round(blocks) + ' blocks'
 }
 
-function sourceLabel (player) {
+function placeLabel (player) {
   if (player.self) return 'you'
   if (player.hidden) return 'hidden'
   if (!player.hasPosition) return 'on the server'
   if (player.source === 'far') return 'far'
   return 'near'
+}
+
+function sourceLabel (player) {
+  const place = placeLabel(player)
+  return player.master ? 'master · ' + place : place
 }
 
 function render () {
@@ -229,6 +240,7 @@ function render () {
   serverEl.textContent = state.host ? state.host + ':' + state.port : '—'
 
   renderPlayers()
+  renderCommands()
   renderChat()
   mapDirty = true
 }
@@ -364,10 +376,90 @@ function renderPlayers () {
     tag.className = 'tag'
     tag.textContent = sourceLabel(player)
 
-    item.append(avatar, copy, tag)
+    const actions = document.createElement('div')
+    actions.className = 'person-actions'
+    actions.append(tag)
+    if (!player.self) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'mini' + (player.master ? ' current' : '')
+      button.textContent = player.master ? 'Clear' : 'Set master'
+      button.addEventListener('click', () => {
+        sendSettings(player.master ? { action: 'clear-master' } : { action: 'master', id: player.id })
+      })
+      actions.append(button)
+    }
+
+    item.append(avatar, copy, actions)
     playerList.append(item)
   }
 }
+
+let shownMaster = null
+let shownPrefix = null
+let settingsBusy = false
+
+function renderCommands () {
+  const settings = state.settings || { master: '', prefix: '!', linked: false, chatName: false }
+  const prefix = settings.prefix || '!'
+  if (!settings.master) {
+    commandSummary.textContent = 'No master yet. Prefix ' + prefix
+  } else {
+    const how = settings.chatName ? 'chat name saved' : settings.linked ? 'Xbox id saved' : 'name match'
+    commandSummary.textContent = settings.master + ' · ' + how + ' · prefix ' + prefix
+  }
+  if (document.activeElement !== commandMaster && shownMaster !== (settings.master || '')) {
+    commandMaster.value = settings.master || ''
+    shownMaster = settings.master || ''
+  }
+  if (document.activeElement !== commandPrefix && shownPrefix !== prefix) {
+    commandPrefix.value = prefix
+    shownPrefix = prefix
+  }
+}
+
+async function sendSettings (body) {
+  if (settingsBusy) return
+  settingsBusy = true
+  commandError.hidden = true
+  commandSave.disabled = true
+  try {
+    const res = await fetch('/api/settings' + authQuery(), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: 'Bearer ' + token } : {})
+      },
+      body: JSON.stringify(body)
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data.error || 'The setting did not save')
+    if (data.settings) {
+      commandMaster.value = data.settings.master || ''
+      commandPrefix.value = data.settings.prefix || '!'
+      shownMaster = commandMaster.value
+      shownPrefix = commandPrefix.value
+      state.settings = data.settings
+      renderCommands()
+      renderPlayers()
+    }
+  } catch (err) {
+    commandError.hidden = false
+    commandError.textContent = err.message
+  } finally {
+    settingsBusy = false
+    commandSave.disabled = false
+  }
+}
+
+commandForm.addEventListener('submit', (event) => {
+  event.preventDefault()
+  sendSettings({
+    action: 'save',
+    master: commandMaster.value.trim(),
+    prefix: commandPrefix.value.trim()
+  })
+})
 
 let glyphPages = new Map()
 let glyphKey = ''

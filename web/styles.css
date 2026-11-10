@@ -443,12 +443,49 @@ main {
 .person-name { margin: 0; font-size: 16px; line-height: 24px; }
 .person-meta { margin: 0; font-size: 14px; line-height: 20px; color: var(--md-sys-color-on-surface-variant); }
 
+.person-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .tag {
   font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.03em;
   color: var(--md-sys-color-on-surface-variant);
 }
+
+.mini {
+  height: 32px;
+  margin: 0;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 16px;
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.mini.current {
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+
+.command-form .field { margin-top: 12px; }
+
+.command-form .field input { height: 48px; }
+
+.command-form .tonal {
+  height: 40px;
+  margin-top: 12px;
+  padding: 0 16px;
+}
+
+#command-summary { margin: 0; }
 
 .empty {
   margin: 8px 0 0;
