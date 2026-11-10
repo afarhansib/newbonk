@@ -40,7 +40,7 @@ Minecraft Bedrock **AFK bot** (Nethernet BDS) → later **VPS / SaaS** for frien
 
 ## In progress / ops
 
-- [ ] Run stable AFK on bonk (watch reconnect + 30m idle). Image is up as `newbonk-bot`; panel is `http://<bonk>:8787/`.
+- [ ] Run stable AFK on bonk (watch reconnect + 30m idle). Image is up as `newbonk-bot`. Phone panel is https://mop.yotbu.my.id/ (port 8787 stays on the machine; the domain proxies to it).
 - [ ] Document which `AUTH_PROFILE` is active in `.env` on server vs local
 
 ## Backlog
@@ -56,10 +56,39 @@ Minecraft Bedrock **AFK bot** (Nethernet BDS) → later **VPS / SaaS** for frien
 - [ ] **Phone notice** — later. Checking the website on the phone is enough for now. A sticky ongoing Android notification needs a small native foreground service, not a native rewrite of this dashboard; tapping it would open the web panel. Web Push can send an ordinary dismissible ping with no app, and Android may delay or drop it.
 - [ ] **Farm rate** — kills per minute and a reset on the farm card. Later.
 - [ ] **Panel stays up if the bot process dies** — Docker `unless-stopped` brings both back, but while Node is down the phone cannot press Start. A parent that only serves the dashboard, with the bot as a child, would fix that.
+- [ ] **Quiet command replies** — a master command is answered in public chat (`<yotbuafk> -w …`). Whisper the master, or show the reply only on the dashboard.
+- [ ] **Home anchor** — save the farm spot and add a command to walk back. Knockback and movement corrections drift the bot off the glass.
+- [ ] **Look through glass** — the map draws the roof (`tinted_glass` over the farm). A switch skips glass and shows the first solid block under it.
+- [ ] **Loot glance** — folded into **Full inventory** below.
+- [ ] **Safe deploy** — `scripts/deploy-docker.sh` rsyncs with `--delete` over `data/` and `.env`. That can wipe the VPS data dir and switch the Xbox account (`yotbu` cache key vs `sayaafkjuga`). Exclude `data/` from delete, and do not replace `.env` unless asked.
+- [ ] **Blob cache** — the disk map is instant, but every join still re-requests every section. Turn on Bedrock blob cache only after a real-client capture. A wrong `client_cache_status` kicks the bot.
+- [ ] **Chat file** — `data/dashboard-chat.json` keeps 10000 lines and is rewritten on every line. Rotate or cap it before the panel gets heavy.
+
+### Hands, look, and the world
+
+The panel can already say, walk by chat command, and draw a flat roof. This set is the bot using its hands and the phone showing that world.
+
+- [ ] **1. Full inventory** — the whole inventory on the dashboard, not a one-line loot count. Icons come from the server resource pack the bot already downloaded (item atlas). Where a texture cannot be mapped, fall back to an automated snapshot from a real client. Replaces the short loot glance.
+- [ ] **2. Dashboard movement** — walk, stop, yaw, and the saved home spot from the panel, not only from chat (`-w` and the home anchor). Hold-to-move matches a finger on the phone.
+- [ ] **3. Real UI framework** — replace the hand-rolled `web/app.js` and Material 3 CSS with a component framework and Material Web. The HTTP and SSE API stay.
+- [ ] **4. Follow master** — path to the master and stop when they stop. The disk map is only the top block, so a walk needs the loaded sections and must not cut through the farm glass.
+- [ ] **5. Hold to mine** — keep the break action held on the block the bot is looking at, for mining AFK. Needs the crosshair on that block, and a pick in the hotbar, before the hold starts.
+- [ ] **6. Trade reroller** — open a villager, show the offers, and reroll when they are wrong. `scripts/trade-sniff.js` already watched the real client's trade packets. The bot still has to send the use and the job-site break itself.
+- [ ] **7. Tap the bed** — interact with a saved bed when night starts or when the sleep vote chat appears (`sleeping in a bed`).
+- [ ] **8. 3D world** — a view of the cached sections, not a second physics client. Flat colors first. Pack textures only from the pack already on disk. The top-down map and the glass switch stay for the phone.
+- [ ] **9. Idle yaw and crouch** — a slow look and a crouch so the bot is not a statue, and so the 30 minute idle kick does not land. Stops the moment the master walks, mines, or follows. This is the anti-AFK nudge.
+- [ ] **10. Aim** — set yaw and pitch from the dashboard, or by tapping a block on the map. Mining, the bed, and a villager all need the crosshair on a target.
+- [ ] **11. Point and go** — tap the map to walk there. Same pathfinding as follow, with no player to chase. The home anchor is the saved version of this point.
+- [ ] **12. Hotbar and use** — choose the held slot, then eat, place, or use. Mining holds a pick. A trade or a bed holds an empty hand.
+- [ ] **13. Container window** — a chest or villager GUI drawn on the dashboard once the server opens it. Inventory icons and the trade list both come through this.
+- [ ] **14. Safe blocks** — pathfinding and mining skip glass, the farm roof, and chests unless that action named them.
+- [ ] **15. Walk home after death** — auto-respawn already fires. After the spawn, walk back to the home anchor.
+- [ ] **16. Arm swing** — a short swing between the idle yaw and crouch, so a hit or a tap is visible to people standing next to the bot.
+
 - [ ] **M2** — Friends beta (manual billing, shared VPS)
 - [ ] **M3–M5** — SaaS (multi-tenant workers, Stripe, dashboard) — see original effort estimate in chat
 - [ ] **Relay / debug proxy** — generalise `scripts/trade-sniff.js`; still hard on **Nethernet** upstream; skin = `player_skin` / cache / server `disable-custom-skins`
-- [ ] Anti-AFK nudge if server/plugins require it
+- [ ] **Anti-AFK nudge** — done as **Idle yaw and crouch** above. Laughtale `player-idle-timeout` is 30 minutes. The sway stops when the master has told the bot to walk, mine, or follow.
 - [ ] Second concurrent bot (compose service per profile)
 
 ## Key paths
@@ -82,7 +111,7 @@ Minecraft Bedrock **AFK bot** (Nethernet BDS) → later **VPS / SaaS** for frien
 | `lib/resource-pack-download.js` | Pack download + cache |
 | `lib/glyph-pack.js` | Glyph sheets for the web chat |
 | `web/` | Dashboard UI |
-| `data/dashboard-chat.json` | Last 100 dashboard chat lines |
+| `data/dashboard-chat.json` | Last 10000 dashboard chat lines |
 | `data/lang/en_US.lang` | Vanilla language (cached download) |
 | `data/resource-packs/` | Cached server packs |
 | `lib/shutdown.js` | SIGINT/SIGTERM graceful disconnect |
@@ -131,4 +160,6 @@ ssh bonk 'cd /root/newbonk && docker compose logs -f --tail=50'
 | 2026-11-10 | **Farm tally + session** — mob deaths by type on Status, online time and last disconnect. Spawn warning waits 30s |
 | 2026-11-10 | **Real map** — cached chunk columns drawn over the seed biome. Flat block colors, not textures |
 | 2026-11-10 | **Panel control, gamertag, self row, chat master** — Start/Stop while the dashboard stays up, Xbox display name, bot listed as you, master + prefix. Badge comes from the name tag. Later: badge picker, phone notice, farm rate, panel that survives a dead bot process |
-| 2026-11-10 | **bonk** — this build is running in Docker (`newbonk-bot`). Account cache is `sayaafkjuga`. Old remote `.env` had cache key `yotbu` and no dashboard. Remote `data/` was updated without deleting files that exist only there. |
+| 2026-11-10 | **bonk** — this build is running in Docker (`newbonk-bot`). Account cache is `sayaafkjuga`. Old remote `.env` had cache key `yotbu` and no dashboard. Remote `data/` was updated without deleting files that exist only there. Panel: https://mop.yotbu.my.id/ |
+| 2026-11-10 | **Backlog extended** — quiet command replies, home anchor, glass-roof map, loot glance, safe deploy, blob cache, chat-file cap. Anti-AFK note names the 30 minute idle kick. |
+| 2026-11-10 | **Hands and world** — inventory with pack icons, dashboard movement, Material Web rewrite, follow, hold-to-mine, villager reroll, bed tap, 3D sections, idle yaw and crouch. Plus aim, point-and-go, hotbar use, container window, safe blocks, walk home after death, arm swing. |
