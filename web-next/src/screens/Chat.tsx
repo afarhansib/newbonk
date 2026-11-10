@@ -1,6 +1,7 @@
 import { createEffect, createSignal, For, onMount, Show } from 'solid-js'
 import ChatRow from '../components/ChatRow'
 import { chatLines, loadOlderChat } from '../chat-feed'
+import { submitFormOnEnter } from '../form-enter'
 import { postJson } from '../store'
 
 export default function ChatScreen () {
@@ -56,6 +57,7 @@ export default function ChatScreen () {
           label="Message, or /command"
           value={text()}
           onInput={(event) => setText((event.currentTarget as HTMLInputElement).value)}
+          onKeyDown={submitFormOnEnter}
         />
         <md-filled-button type="submit">Send</md-filled-button>
       </form>

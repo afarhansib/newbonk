@@ -1,6 +1,7 @@
 import { createEffect, createSignal } from 'solid-js'
 import AboutDialog from '../components/AboutDialog'
 import CardTitle from '../components/CardTitle'
+import { submitFormOnEnter } from '../form-enter'
 import { postJson, state } from '../store'
 
 function commandSummary () {
@@ -53,8 +54,8 @@ export default function SettingsScreen () {
         <CardTitle title="Commands" />
         <p class="muted">{commandSummary()}</p>
         <form class="command-form" onSubmit={save}>
-          <md-outlined-text-field label="Master gamertag" value={master()} onInput={(event) => setMaster((event.currentTarget as HTMLInputElement).value)} />
-          <md-outlined-text-field label="Prefix" value={prefix()} onInput={(event) => setPrefix((event.currentTarget as HTMLInputElement).value)} />
+          <md-outlined-text-field label="Master gamertag" value={master()} onInput={(event) => setMaster((event.currentTarget as HTMLInputElement).value)} onKeyDown={submitFormOnEnter} />
+          <md-outlined-text-field label="Prefix" value={prefix()} onInput={(event) => setPrefix((event.currentTarget as HTMLInputElement).value)} onKeyDown={submitFormOnEnter} />
           <md-filled-tonal-button type="submit">Save</md-filled-tonal-button>
         </form>
         {error() && <p class="error">{error()}</p>}

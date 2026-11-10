@@ -2,6 +2,7 @@ import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid
 import ChatRow from '../components/ChatRow'
 import NavIcon from '../components/NavIcon'
 import { chatTail } from '../chat-feed'
+import { submitFormOnEnter } from '../form-enter'
 import { WorldMap } from '../map'
 import { postJson, state } from '../store'
 
@@ -115,7 +116,12 @@ export default function MapScreen (props: { active: boolean }) {
               </ol>
             </div>
             <form class="composer" onSubmit={send}>
-              <md-outlined-text-field label="Message, or /command" value={text()} onInput={(event) => setText((event.currentTarget as HTMLInputElement).value)} />
+              <md-outlined-text-field
+                label="Message, or /command"
+                value={text()}
+                onInput={(event) => setText((event.currentTarget as HTMLInputElement).value)}
+                onKeyDown={submitFormOnEnter}
+              />
               <md-filled-button type="submit">Send</md-filled-button>
             </form>
             {error() && <p class="error">{error()}</p>}

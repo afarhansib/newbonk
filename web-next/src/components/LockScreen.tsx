@@ -1,4 +1,5 @@
 import { createSignal } from 'solid-js'
+import { submitFormOnEnter } from '../form-enter'
 import { unlock } from '../store'
 
 export default function LockScreen (props: { error: string }) {
@@ -14,6 +15,7 @@ export default function LockScreen (props: { error: string }) {
           type="password"
           value={value()}
           onInput={(event) => setValue((event.currentTarget as HTMLInputElement).value)}
+          onKeyDown={submitFormOnEnter}
         />
         {props.error && <p class="error">{props.error}</p>}
         <md-filled-button type="submit">Continue</md-filled-button>

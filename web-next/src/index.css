@@ -412,19 +412,21 @@ md-list {
 .map-chat .chat p { color: #f4fff6; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45); }
 .map-chat .chat time { color: rgba(244, 255, 246, 0.78); }
 .map-chat md-outlined-text-field {
+  /* Keep focus accents light — theme primary is dark green and disappears on the overlay */
   --md-outlined-text-field-label-text-color: rgba(244, 255, 246, 0.88);
   --md-outlined-text-field-hover-label-text-color: #f4fff6;
+  --md-outlined-text-field-focus-label-text-color: #b6f0cb;
   --md-outlined-text-field-input-text-color: #f4fff6;
-  --md-outlined-text-field-caret-color: #f4fff6;
+  --md-outlined-text-field-hover-input-text-color: #f4fff6;
+  --md-outlined-text-field-focus-input-text-color: #f4fff6;
+  --md-outlined-text-field-caret-color: #b6f0cb;
   --md-outlined-text-field-outline-color: rgba(244, 255, 246, 0.5);
   --md-outlined-text-field-hover-outline-color: rgba(244, 255, 246, 0.78);
-  --md-outlined-text-field-focus-outline-color: var(--md-sys-color-primary);
-  --md-outlined-text-field-focus-label-text-color: var(--md-sys-color-primary);
-  --md-outlined-text-field-container-shape: 12px;
+  --md-outlined-text-field-focus-outline-color: #b6f0cb;
 }
 .map-chat md-filled-button {
-  --md-filled-button-container-color: var(--md-sys-color-primary-container);
-  --md-filled-button-label-text-color: var(--md-sys-color-on-primary-container);
+  --md-filled-button-container-color: #a4f4c1;
+  --md-filled-button-label-text-color: #002112;
 }
 
 .chat-scroll { flex: 1; min-height: 0; overflow: auto; }
@@ -439,8 +441,25 @@ md-list {
 .mc-bold { font-weight: 700; }
 .mc-italic { font-style: italic; }
 .glyph { display: block; flex: none; margin-right: 4px; image-rendering: pixelated; }
-.composer { display: flex; gap: 8px; align-items: center; }
-.composer md-outlined-text-field { flex: 1; min-width: 0; }
+/* Composer: Material defaults are field ~56px/4px vs button 40px/pill — match them. */
+.composer {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  --composer-height: 56px;
+  --composer-radius: 12px;
+}
+.composer md-outlined-text-field {
+  flex: 1;
+  min-width: 0;
+  height: var(--composer-height);
+  --md-outlined-text-field-container-shape: var(--composer-radius);
+}
+.composer md-filled-button {
+  height: var(--composer-height);
+  --md-filled-button-container-height: var(--composer-height);
+  --md-filled-button-container-shape: var(--composer-radius);
+}
 .font-sample { font-family: Habbo, monospace; font-size: 32px; }
 .about-dialog {
   display: flex;
