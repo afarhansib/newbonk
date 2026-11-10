@@ -60,22 +60,23 @@ export default function MapScreen (props: { active: boolean }) {
       <div class="map-stage" ref={stage}>
         <canvas ref={canvas} />
         <div class="map-tools">
-          <md-icon-button aria-label="Zoom in" onClick={() => map?.zoomIn()}><NavIcon name="zoom-in" /></md-icon-button>
-          <md-icon-button aria-label="Zoom out" onClick={() => map?.zoomOut()}><NavIcon name="zoom-out" /></md-icon-button>
-          <md-icon-button aria-label="Recenter on the bot" onClick={() => map?.recenter()}><NavIcon name="recenter" /></md-icon-button>
+          <md-filled-tonal-icon-button aria-label="Zoom in" onClick={() => map?.zoomIn()}><NavIcon name="zoom-in" /></md-filled-tonal-icon-button>
+          <md-filled-tonal-icon-button aria-label="Zoom out" onClick={() => map?.zoomOut()}><NavIcon name="zoom-out" /></md-filled-tonal-icon-button>
+          <md-filled-tonal-icon-button aria-label="Recenter on the bot" onClick={() => map?.recenter()}><NavIcon name="recenter" /></md-filled-tonal-icon-button>
           <Show
             when={showSim()}
             fallback={
-              <md-icon-button
+              <md-filled-tonal-icon-button
                 aria-label="Show simulation distance"
                 aria-pressed="false"
                 onClick={() => { setShowSim(true); sessionStorage.setItem(SIM_KEY, '1') }}
               >
                 <NavIcon name="sim" />
-              </md-icon-button>
+              </md-filled-tonal-icon-button>
             }
           >
             <md-filled-tonal-icon-button
+              class="map-tool-on"
               aria-label="Hide simulation distance"
               aria-pressed="true"
               onClick={() => { setShowSim(false); sessionStorage.setItem(SIM_KEY, '0') }}
@@ -86,16 +87,17 @@ export default function MapScreen (props: { active: boolean }) {
           <Show
             when={showChat()}
             fallback={
-              <md-icon-button
+              <md-filled-tonal-icon-button
                 aria-label="Show chat on the map"
                 aria-pressed="false"
                 onClick={() => { setShowChat(true); sessionStorage.setItem(CHAT_KEY, '1') }}
               >
                 <NavIcon name="map-chat" />
-              </md-icon-button>
+              </md-filled-tonal-icon-button>
             }
           >
             <md-filled-tonal-icon-button
+              class="map-tool-on"
               aria-label="Hide chat on the map"
               aria-pressed="true"
               onClick={() => { setShowChat(false); sessionStorage.setItem(CHAT_KEY, '0') }}

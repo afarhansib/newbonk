@@ -373,20 +373,59 @@ md-list {
 
 .map-stage { position: relative; flex: 1; min-height: 0; touch-action: none; background: var(--md-sys-color-surface-container-low); }
 .map-stage canvas { width: 100%; height: 100%; display: block; }
-.map-tools { position: absolute; z-index: 3; top: 12px; right: 12px; display: flex; flex-direction: column; gap: 8px; }
+.map-tools {
+  position: absolute;
+  z-index: 3;
+  top: 12px;
+  right: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 28px;
+  background: color-mix(in srgb, var(--md-sys-color-surface-container) 92%, transparent);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+.map-tools md-filled-tonal-icon-button {
+  --md-filled-tonal-icon-button-container-color: var(--md-sys-color-surface-container-highest);
+  --md-filled-tonal-icon-button-icon-color: var(--md-sys-color-on-surface);
+}
+.map-tools md-filled-tonal-icon-button.map-tool-on {
+  --md-filled-tonal-icon-button-container-color: var(--md-sys-color-secondary-container);
+  --md-filled-tonal-icon-button-icon-color: var(--md-sys-color-on-secondary-container);
+}
 .map-chip {
   position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%);
   margin: 0; color: #fff; font-family: Habbo, monospace; font-size: 32px; line-height: 32px;
   text-shadow: 1px 1px 0 #111, -1px 0 0 #111, 1px 0 0 #111, 0 -1px 0 #111, 0 1px 0 #111;
 }
 .map-chat {
-  position: absolute; z-index: 2; left: 12px; right: 64px; bottom: 52px; max-height: 46%;
-  display: flex; flex-direction: column; gap: 8px; padding: 8px;
-  border-radius: 12px; background: rgba(8, 12, 10, 0.28); color: #f4fff6;
+  position: absolute; z-index: 2; left: 12px; right: 72px; bottom: 52px; max-height: 46%;
+  display: flex; flex-direction: column; gap: 8px; padding: 10px;
+  border-radius: 12px;
+  background: rgba(8, 12, 10, 0.12);
+  color: #f4fff6;
 }
 .map-chat .chat-scroll { min-height: 0; overflow: auto; }
-.map-chat time, .map-chat .empty { color: rgba(244, 255, 246, 0.78); }
-.map-chat .chat li { box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.1); }
+.map-chat .empty { color: rgba(244, 255, 246, 0.86); }
+.map-chat .chat li { box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.12); }
+.map-chat .chat p { color: #f4fff6; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45); }
+.map-chat .chat time { color: rgba(244, 255, 246, 0.78); }
+.map-chat md-outlined-text-field {
+  --md-outlined-text-field-label-text-color: rgba(244, 255, 246, 0.88);
+  --md-outlined-text-field-hover-label-text-color: #f4fff6;
+  --md-outlined-text-field-input-text-color: #f4fff6;
+  --md-outlined-text-field-caret-color: #f4fff6;
+  --md-outlined-text-field-outline-color: rgba(244, 255, 246, 0.5);
+  --md-outlined-text-field-hover-outline-color: rgba(244, 255, 246, 0.78);
+  --md-outlined-text-field-focus-outline-color: var(--md-sys-color-primary);
+  --md-outlined-text-field-focus-label-text-color: var(--md-sys-color-primary);
+  --md-outlined-text-field-container-shape: 12px;
+}
+.map-chat md-filled-button {
+  --md-filled-button-container-color: var(--md-sys-color-primary-container);
+  --md-filled-button-label-text-color: var(--md-sys-color-on-primary-container);
+}
 
 .chat-scroll { flex: 1; min-height: 0; overflow: auto; }
 .chat { list-style: none; margin: 0; padding: 0; }
