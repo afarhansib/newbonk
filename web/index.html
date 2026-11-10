@@ -148,6 +148,23 @@
               <button type="button" id="recenter" class="icon-btn" aria-label="Recenter on the bot">
                 <svg viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 .01 8.01A4 4 0 0 0 12 8zm8 3h-2.07A6.01 6.01 0 0 0 13 6.07V4h-2v2.07A6.01 6.01 0 0 0 6.07 11H4v2h2.07A6.01 6.01 0 0 0 11 17.93V20h2v-2.07A6.01 6.01 0 0 0 17.93 13H20z"/></svg>
               </button>
+              <button type="button" id="map-sim" class="icon-btn" aria-label="Show simulation distance" aria-pressed="false">
+                <svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M4 4h16v16H4V4zm3 3v10h10V7H7z"/></svg>
+              </button>
+              <button type="button" id="map-chat-toggle" class="icon-btn" aria-label="Show chat on the map" aria-pressed="false">
+                <svg viewBox="0 0 24 24"><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-4 3v-3H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></svg>
+              </button>
+            </div>
+            <div id="map-chat" class="map-chat" hidden>
+              <div id="map-chat-scroll" class="map-chat-scroll">
+                <ol id="map-chat-log" class="chat"></ol>
+                <p id="map-chat-empty" class="empty">No chat yet.</p>
+              </div>
+              <form id="map-chat-form" class="chat-form">
+                <input id="map-chat-input" type="text" maxlength="256" placeholder="Message, or /command" autocomplete="off" enterkeyhint="send">
+                <button type="submit" class="filled">Send</button>
+              </form>
+              <p id="map-chat-error" class="chat-error" hidden></p>
             </div>
             <p id="map-chip" class="map-chip">Waiting for spawn</p>
           </div>

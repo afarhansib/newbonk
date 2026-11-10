@@ -48,6 +48,19 @@ const chatError = document.getElementById('chat-error')
 const mapStage = document.getElementById('map-stage')
 const canvas = document.getElementById('map')
 const mapChip = document.getElementById('map-chip')
+const mapSim = document.getElementById('map-sim')
+const mapChatToggle = document.getElementById('map-chat-toggle')
+const mapChat = document.getElementById('map-chat')
+const mapChatScroll = document.getElementById('map-chat-scroll')
+const mapChatLog = document.getElementById('map-chat-log')
+const mapChatEmpty = document.getElementById('map-chat-empty')
+const mapChatForm = document.getElementById('map-chat-form')
+const mapChatInput = document.getElementById('map-chat-input')
+const mapChatError = document.getElementById('map-chat-error')
+const MAP_SIM_KEY = 'newbonk-map-sim'
+const MAP_CHAT_KEY = 'newbonk-map-chat'
+let showSim = sessionStorage.getItem(MAP_SIM_KEY) === '1'
+let showChat = sessionStorage.getItem(MAP_CHAT_KEY) === '1'
 
 let token = new URLSearchParams(location.search).get('token') || sessionStorage.getItem(TOKEN_KEY) || ''
 if (new URLSearchParams(location.search).has('token')) {
@@ -126,13 +139,22 @@ lockForm.addEventListener('submit', (event) => {
   unlock()
 })
 
-chatForm.addEventListener('submit', async (event) => {
+chatForm.addEventListener('submit', (event) => {
   event.preventDefault()
-  const text = chatInput.value.trim()
+  postChat(chatInput, chatError, chatForm.querySelector('button'))
+})
+
+mapChatForm.addEventListener('submit', (event) => {
+  event.preventDefault()
+  postChat(mapChatInput, mapChatError, mapChatForm.querySelector('button'))
+})
+
+async function postChat (input, errorEl, button) {
+  const text = input.value.trim()
   if (!text) return
-  chatError.hidden = true
-  chatInput.disabled = true
-  chatForm.querySelector('button').disabled = true
+  errorEl.hidden = true
+  input.disabled = true
+  button.disabled = true
   try {
     const res = await fetch('/api/chat' + authQuery(), {
       method: 'POST',
@@ -144,16 +166,16 @@ chatForm.addEventListener('submit', async (event) => {
     })
     const data = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error(data.error || 'The bot could not send that')
-    chatInput.value = ''
+    input.value = ''
   } catch (err) {
-    chatError.hidden = false
-    chatError.textContent = err.message
+    errorEl.hidden = false
+    errorEl.textContent = err.message
   } finally {
-    chatInput.disabled = false
-    chatForm.querySelector('button').disabled = false
-    chatInput.focus()
+    input.disabled = false
+    button.disabled = false
+    input.focus()
   }
-})
+}
 
 function setScreen (name) {
   activeScreen = name
@@ -705,9 +727,13 @@ function appendGlyph (parent, code) {
 function renderChat () {
   const lines = state.chat || []
   chatEmpty.hidden = lines.length > 0
-  const screen = document.getElementById('chat-scroll')
-  const stick = screen.scrollHeight - screen.scrollTop - screen.clientHeight < 64
-  chatLog.replaceChildren()
+  fillChatList(chatLog, lines, document.getElementById('chat-scroll'))
+  renderMapChat()
+}
+
+function fillChatList (list, lines, scrollEl) {
+  const stick = !scrollEl || scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 64
+  list.replaceChildren()
   for (const line of lines) {
     const item = document.createElement('li')
     const body = document.createElement('p')
@@ -716,9 +742,16 @@ function renderChat () {
     time.dateTime = line.at
     time.textContent = formatTime(line.at)
     item.append(body, time)
-    chatLog.append(item)
+    list.append(item)
   }
-  if (stick) scrollChat()
+  if (stick && scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight
+}
+
+function renderMapChat () {
+  mapChat.hidden = !showChat
+  mapChatEmpty.hidden = !showChat || (state && state.chat && state.chat.length > 0)
+  if (!showChat || !state) return
+  fillChatList(mapChatLog, (state.chat || []).slice(-40), mapChatScroll)
 }
 
 function scrollChat () {
@@ -1101,6 +1134,7 @@ function drawMap () {
     ctx.stroke()
   }
   ctx.globalAlpha = 1
+  drawLoadedChunks(ctx, self, ratio, { left, right, top, bottom })
 
   const players = (state && state.players) || []
   const occupied = []
@@ -1151,6 +1185,84 @@ function frame () {
 
 new ResizeObserver(resizeMap).observe(mapStage)
 
+function drawLoadedChunks (ctx, self, ratio, view) {
+  if (!showSim || !self || !state || state.chunkRadius == null) return
+  const radius = state.chunkRadius
+  const cx = Math.floor(self.x / 16)
+  const cz = Math.floor(self.z / 16)
+  // Bedrock ticks a taxicab diamond: |dx| + |dz| <= radius. The corners of the
+  // square are outside that area.
+  const inside = (dx, dz) => Math.abs(dx) + Math.abs(dz) <= radius
+  const grid = []
+  const edge = []
+  for (let dz = -radius; dz <= radius; dz++) {
+    const span = radius - Math.abs(dz)
+    for (let dx = -span; dx <= span; dx++) {
+      const x0 = (cx + dx) * 16
+      const z0 = (cz + dz) * 16
+      if (x0 + 16 < view.left || x0 > view.right || z0 + 16 < view.top || z0 > view.bottom) continue
+      const x1 = x0 + 16
+      const z1 = z0 + 16
+      const side = (ndx, ndz, ax, az, bx, bz) => {
+        (inside(ndx, ndz) ? grid : edge).push([ax, az, bx, bz])
+      }
+      side(dx, dz - 1, x0, z0, x1, z0)
+      side(dx, dz + 1, x0, z1, x1, z1)
+      side(dx - 1, dz, x0, z0, x0, z1)
+      side(dx + 1, dz, x1, z0, x1, z1)
+    }
+  }
+
+  ctx.save()
+  strokeWorldLines(ctx, self, grid, Math.max(4, ratio * 3), Math.max(2, ratio * 1.5))
+  strokeWorldLines(ctx, self, edge, Math.max(7, ratio * 5), Math.max(4, ratio * 3))
+  ctx.restore()
+}
+
+function strokeWorldLines (ctx, self, segments, halo, core) {
+  if (!segments.length) return
+  ctx.beginPath()
+  for (const [ax, az, bx, bz] of segments) {
+    const from = worldToScreen(ax, az, self)
+    const to = worldToScreen(bx, bz, self)
+    ctx.moveTo(Math.round(from.sx) + 0.5, Math.round(from.sy) + 0.5)
+    ctx.lineTo(Math.round(to.sx) + 0.5, Math.round(to.sy) + 0.5)
+  }
+  ctx.lineCap = 'square'
+  ctx.strokeStyle = '#111111'
+  ctx.lineWidth = halo
+  ctx.stroke()
+  ctx.strokeStyle = '#ffffff'
+  ctx.lineWidth = core
+  ctx.stroke()
+}
+
+function syncMapToggles () {
+  mapSim.setAttribute('aria-pressed', showSim ? 'true' : 'false')
+  mapChatToggle.setAttribute('aria-pressed', showChat ? 'true' : 'false')
+  renderMapChat()
+  mapDirty = true
+}
+
+mapSim.addEventListener('click', () => {
+  showSim = !showSim
+  sessionStorage.setItem(MAP_SIM_KEY, showSim ? '1' : '0')
+  syncMapToggles()
+})
+
+mapChatToggle.addEventListener('click', () => {
+  showChat = !showChat
+  sessionStorage.setItem(MAP_CHAT_KEY, showChat ? '1' : '0')
+  if (showChat) loadGlyphs()
+  syncMapToggles()
+})
+
+for (const type of ['pointerdown', 'pointermove', 'pointerup', 'wheel']) {
+  mapChat.addEventListener(type, (event) => event.stopPropagation())
+}
+
+syncMapToggles()
+
 document.getElementById('zoom-in').addEventListener('click', () => setZoom(pxPerBlock * 1.25))
 document.getElementById('zoom-out').addEventListener('click', () => setZoom(pxPerBlock / 1.25))
 document.getElementById('recenter').addEventListener('click', () => {
@@ -1163,6 +1275,7 @@ const pointers = new Map()
 let pinch = null
 
 mapStage.addEventListener('pointerdown', (event) => {
+  if (event.target.closest('.map-tools, .map-chat, button, input, form')) return
   mapStage.setPointerCapture(event.pointerId)
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
   if (pointers.size === 2) {

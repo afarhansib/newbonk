@@ -512,6 +512,7 @@ main {
 .map-tools {
   top: 12px;
   right: 12px;
+  z-index: 3;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -529,6 +530,56 @@ main {
 }
 
 .icon-btn:active { background: var(--md-sys-color-secondary-container); }
+
+.icon-btn[aria-pressed="true"] {
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+
+.map-chat {
+  position: absolute;
+  z-index: 2;
+  left: 12px;
+  right: 64px;
+  bottom: 52px;
+  max-height: 46%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 8px 10px;
+  border-radius: 12px;
+  background: rgba(8, 12, 10, 0.28);
+  color: #f4fff6;
+}
+
+.map-chat .chat time,
+.map-chat .empty {
+  color: rgba(244, 255, 246, 0.78);
+}
+
+.map-chat .chat li {
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.1);
+}
+
+.map-chat .chat-form input {
+  background: rgba(8, 12, 10, 0.28);
+  color: #f4fff6;
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.map-chat-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.map-chat .chat { padding: 0; }
+
+.map-chat .empty { margin: 0; }
+
+.map-chat .chat-form { padding-top: 0; }
+
+.map-chat .chat-error { margin: 0; }
 
 .map-chip {
   left: 50%;
