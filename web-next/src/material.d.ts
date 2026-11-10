@@ -7,6 +7,7 @@ declare module 'solid-js' {
     interface IntrinsicElements {
       'md-filled-button': WebProps
       'md-filled-tonal-button': WebProps
+      'md-text-button': WebProps
       'md-outlined-text-field': WebProps
       'md-icon-button': WebProps
       'md-filled-tonal-icon-button': WebProps
@@ -22,6 +23,7 @@ declare module 'solid-js' {
       'md-list-item': WebProps
       'md-divider': WebProps
       'md-ripple': WebProps
+      'md-dialog': WebProps
     }
   }
 }

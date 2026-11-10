@@ -356,8 +356,15 @@ md-list { --md-list-item-one-line-container-height: 56px; background: transparen
 .glyph { display: block; flex: none; margin-right: 4px; image-rendering: pixelated; }
 .composer { display: flex; gap: 8px; align-items: center; }
 .composer md-outlined-text-field { flex: 1; min-width: 0; }
-.about a { color: var(--md-sys-color-primary); }
 .font-sample { font-family: Habbo, monospace; font-size: 32px; }
+.about-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: min(480px, 86vw);
+}
+.about-dialog p { margin: 0; }
+.about-dialog .card-label { margin-top: 8px; }
 
 @media (min-width: 840px) {
   .md-nav-rail { display: flex; }

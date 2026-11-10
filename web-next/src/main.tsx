@@ -1,9 +1,9 @@
 import { render } from 'solid-js/web'
 import { Navigate, Route, Router } from '@solidjs/router'
 import App from './App'
-import AboutScreen from './screens/About'
 import ChatScreen from './screens/Chat'
 import MapScreen from './screens/Map'
+import SettingsScreen from './screens/Settings'
 import StatusScreen from './screens/Status'
 import './index.css'
 
@@ -15,7 +15,8 @@ if (root) {
       <Route path="/status" component={StatusScreen} />
       <Route path="/map" component={() => <MapScreen active />} />
       <Route path="/chat" component={ChatScreen} />
-      <Route path="/about" component={AboutScreen} />
+      <Route path="/settings" component={SettingsScreen} />
+      <Route path="/about" component={() => <Navigate href="/settings" />} />
       <Route path="*404" component={() => <Navigate href="/status" />} />
     </Router>
   ), root)

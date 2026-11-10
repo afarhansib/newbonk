@@ -51,7 +51,7 @@ export default function App (props: ParentProps) {
 
   const navActive = () => {
     const current = screen()
-    return MAIN.includes(current as Exclude<Screen, 'about'>) ? current : null
+    return MAIN.includes(current as Exclude<Screen, 'settings'>) ? current : null
   }
 
   return (
@@ -67,8 +67,8 @@ export default function App (props: ParentProps) {
               <md-icon slot="icon">{chipIcon()}</md-icon>
               {chip()}
             </md-assist-chip>
-            <md-icon-button aria-label="About" onClick={() => go('about')}>
-              <NavIcon name="about" />
+            <md-icon-button aria-label="Settings" onClick={() => go('settings')}>
+              <NavIcon name="settings" />
             </md-icon-button>
           </div>
         </header>

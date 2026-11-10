@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, Show } from 'solid-js'
+import { createSignal, For, Show } from 'solid-js'
 import { postJson, sessionText, state } from '../store'
 import type { Player } from '../types'
 
@@ -20,35 +20,8 @@ function placeLabel (player: Player) {
   return 'near'
 }
 
-function commandSummary () {
-  const settings = state()?.settings
-  if (!settings?.master) return 'No master yet. Prefix ' + (settings?.prefix || '!')
-  const how = settings.chatName ? 'chat name saved' : settings.linked ? 'Xbox id saved' : 'name match'
-  return settings.master + ' · ' + how + ' · prefix ' + (settings.prefix || '!')
-}
-
 export default function StatusScreen () {
-  const [master, setMaster] = createSignal('')
-  const [prefix, setPrefix] = createSignal('!')
-  const [error, setError] = createSignal('')
   const [controlError, setControlError] = createSignal('')
-  let shownMaster = ''
-  let shownPrefix = '!'
-
-  createEffect(() => {
-    const settings = state()?.settings
-    if (!settings) return
-    const active = document.activeElement?.tagName === 'MD-OUTLINED-TEXT-FIELD'
-    if (active) return
-    if (shownMaster !== (settings.master || '')) {
-      shownMaster = settings.master || ''
-      setMaster(shownMaster)
-    }
-    if (shownPrefix !== (settings.prefix || '!')) {
-      shownPrefix = settings.prefix || '!'
-      setPrefix(shownPrefix)
-    }
-  })
 
   const running = () => state()?.control?.desired !== 'stopped'
   const health = () => {
@@ -71,25 +44,6 @@ export default function StatusScreen () {
       await postJson('/api/control', { action })
     } catch (err) {
       setControlError(err instanceof Error ? err.message : 'The bot did not change')
-    }
-  }
-
-  async function save (event: Event) {
-    event.preventDefault()
-    setError('')
-    try {
-      await postJson('/api/settings', { action: 'save', master: master().trim(), prefix: prefix().trim() })
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'The setting did not save')
-    }
-  }
-
-  async function setPlayer (player: Player) {
-    setError('')
-    try {
-      await postJson('/api/settings', player.master ? { action: 'clear-master' } : { action: 'master', id: player.id })
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'The setting did not save')
     }
   }
 
@@ -128,10 +82,6 @@ export default function StatusScreen () {
         </md-filled-card>
       </div>
       <md-filled-card class="card">
-        <p class="card-label">Log</p>
-        <pre class="control-log">{state()?.logs?.length ? state()!.logs.map((line) => line.text).join('\n') : 'Waiting for the bot.'}</pre>
-      </md-filled-card>
-      <md-filled-card class="card">
         <div class="card-head"><p class="card-label">Farm</p><p class="muted">{state()?.farm?.total || 0}</p></div>
         <Show when={!state()?.farm?.mobs?.length}><p class="empty">No mobs have died in view yet.</p></Show>
         <md-list>
@@ -145,17 +95,6 @@ export default function StatusScreen () {
         <Show when={state()?.farm?.since && state()?.farm?.total}>
           <p class="muted">Since {new Date(state()!.farm.since!).toLocaleString(undefined, { hourCycle: 'h23' })}</p>
         </Show>
-      </md-filled-card>
-      <md-filled-card class="card">
-        <p class="card-label">Commands</p>
-        <p class="muted">{commandSummary()}</p>
-        <form class="command-form" onSubmit={save}>
-          <md-outlined-text-field label="Master gamertag" value={master()} onInput={(event) => setMaster((event.currentTarget as HTMLInputElement).value)} />
-          <md-outlined-text-field label="Prefix" value={prefix()} onInput={(event) => setPrefix((event.currentTarget as HTMLInputElement).value)} />
-          <md-filled-tonal-button type="submit">Save</md-filled-tonal-button>
-        </form>
-        {error() && <p class="error">{error()}</p>}
-        <p class="empty">Set master on a player. A typed gamertag still matches servers that show it. When chat uses a nickname or badge, the bot learns that from the player's name tag.</p>
       </md-filled-card>
       <md-filled-card class="card">
         <div class="card-head"><p class="card-label">Players</p><p class="muted">{state()?.players?.length || 0}</p></div>
@@ -172,12 +111,7 @@ export default function StatusScreen () {
               </span>
               <div slot="headline">{player.name || 'Player'}</div>
               <div slot="supporting-text">{formatDistance(player.distance)}</div>
-              <div slot="end" class="person-actions">
-                <md-assist-chip>{player.master ? 'master · ' + placeLabel(player) : placeLabel(player)}</md-assist-chip>
-                <Show when={!player.self}>
-                  <md-filled-tonal-button onClick={() => setPlayer(player)}>{player.master ? 'Clear' : 'Set master'}</md-filled-tonal-button>
-                </Show>
-              </div>
+              <md-assist-chip slot="end">{player.master ? 'master · ' + placeLabel(player) : placeLabel(player)}</md-assist-chip>
             </md-list-item>
           )}</For>
         </md-list>

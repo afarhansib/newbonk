@@ -4,7 +4,7 @@ const ICONS = {
   status: 'home',
   map: 'map',
   chat: 'chat',
-  about: 'info',
+  settings: 'settings',
   'zoom-in': 'zoom_in',
   'zoom-out': 'zoom_out',
   recenter: 'my_location',
