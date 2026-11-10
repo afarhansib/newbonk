@@ -24,6 +24,7 @@ declare module 'solid-js' {
       'md-divider': WebProps
       'md-ripple': WebProps
       'md-dialog': WebProps
+      'md-switch': WebProps
     }
   }
 }

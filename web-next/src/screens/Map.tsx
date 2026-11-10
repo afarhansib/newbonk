@@ -4,6 +4,7 @@ import NavIcon from '../components/NavIcon'
 import { chatTail } from '../chat-feed'
 import { submitFormOnEnter } from '../form-enter'
 import { WorldMap } from '../map'
+import { pixelChat } from '../prefs'
 import { postJson, state } from '../store'
 
 const SIM_KEY = 'newbonk-map-sim'
@@ -108,7 +109,10 @@ export default function MapScreen (props: { active: boolean }) {
           </Show>
         </div>
         <Show when={showChat()}>
-          <div class="map-chat" onPointerDown={(event) => event.stopPropagation()}>
+          <div
+            class={pixelChat() ? 'map-chat pixel-font' : 'map-chat'}
+            onPointerDown={(event) => event.stopPropagation()}
+          >
             <div class="chat-scroll">
               <Show when={!chatTail().length}><p class="empty">No chat yet.</p></Show>
               <ol class="chat">

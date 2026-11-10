@@ -411,6 +411,33 @@ md-list {
 .map-chat .chat li { box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.12); }
 .map-chat .chat p { color: #f4fff6; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45); }
 .map-chat .chat time { color: rgba(244, 255, 246, 0.78); }
+.pixel-font .chat p,
+.pixel-font .empty {
+  font-family: Habbo, monospace;
+  font-size: 32px;
+  line-height: 32px;
+  -webkit-font-smoothing: none;
+}
+.map-chat.pixel-font .chat p,
+.map-chat.pixel-font .empty {
+  text-shadow: 1px 1px 0 #111, -1px 0g 0 #111, 1px 0 0 #111, 0 -1px 0 #111, 0 1px 0 #111;
+}
+.setting-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 4px;
+  cursor: pointer;
+}
+.setting-toggle > span {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.setting-toggle strong { font-weight: 500; }
+.setting-toggle .muted { margin: 0; }
 .map-chat md-outlined-text-field {
   /* Keep focus accents light — theme primary is dark green and disappears on the overlay */
   --md-outlined-text-field-label-text-color: rgba(244, 255, 246, 0.88);
@@ -435,12 +462,21 @@ md-list {
   display: flex; align-items: center; gap: 12px; min-height: var(--chat-row);
   box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
 }
+.chat li p {
+  display: flex; align-items: center;
+}
 .chat time { flex: none; color: var(--md-sys-color-on-surface-variant); font-size: 12px; font-variant-numeric: tabular-nums; }
-.chat p { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; margin: 0; font-size: 16px; line-height: 20px; }
+.chat p { flex: 1; min-width: 0; margin: 0; font-size: 16px; line-height: 20px; }
+.chat p > span { white-space: pre-wrap; }
 .mc-color { text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.55); }
 .mc-bold { font-weight: 700; }
 .mc-italic { font-style: italic; }
-.glyph { display: block; flex: none; margin-right: 4px; image-rendering: pixelated; }
+.glyph {
+  display: inline-block;
+  vertical-align: -0.15em;
+  margin-right: 4px;
+  image-rendering: pixelated;
+}
 /* Composer: Material defaults are field ~56px/4px vs button 40px/pill — match them. */
 .composer {
   display: flex;

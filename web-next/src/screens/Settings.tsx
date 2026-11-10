@@ -1,7 +1,9 @@
 import { createEffect, createSignal } from 'solid-js'
+import '@material/web/switch/switch.js'
 import AboutDialog from '../components/AboutDialog'
 import CardTitle from '../components/CardTitle'
 import { submitFormOnEnter } from '../form-enter'
+import { pixelChat, setPixelChat } from '../prefs'
 import { postJson, state } from '../store'
 
 function commandSummary () {
@@ -60,6 +62,24 @@ export default function SettingsScreen () {
         </form>
         {error() && <p class="error">{error()}</p>}
         <p class="empty">A typed gamertag still matches servers that show it. When chat uses a nickname or badge, the bot learns that from the player's name tag.</p>
+      </md-filled-card>
+
+      <md-filled-card class="card">
+        <CardTitle title="Display" />
+        <label class="setting-toggle">
+          <span>
+            <strong>Pixel font for chat</strong>
+            <span class="muted">Habbo on the chat screen and map overlay.</span>
+          </span>
+          <md-switch
+            selected={pixelChat()}
+            aria-label="Pixel font for chat"
+            onChange={(event) => {
+              const target = event.currentTarget as HTMLElement & { selected: boolean }
+              setPixelChat(Boolean(target.selected))
+            }}
+          />
+        </label>
       </md-filled-card>
 
       <md-filled-card class="card">

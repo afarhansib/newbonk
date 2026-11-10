@@ -2,6 +2,7 @@ import { createEffect, createSignal, For, onMount, Show } from 'solid-js'
 import ChatRow from '../components/ChatRow'
 import { chatLines, loadOlderChat } from '../chat-feed'
 import { submitFormOnEnter } from '../form-enter'
+import { pixelChat } from '../prefs'
 import { postJson } from '../store'
 
 export default function ChatScreen () {
@@ -45,7 +46,7 @@ export default function ChatScreen () {
   }
 
   return (
-    <section class="screen chat-screen active">
+    <section class={pixelChat() ? 'screen chat-screen active pixel-font' : 'screen chat-screen active'}>
       <div class="chat-scroll" ref={scroller} onScroll={onScroll}>
         <Show when={!chatLines().length}><p class="empty">No chat yet.</p></Show>
         <ol class="chat">
