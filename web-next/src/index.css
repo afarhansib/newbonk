@@ -91,12 +91,12 @@ button, input { font: inherit; color: inherit; }
 
 .app { height: 100%; display: flex; flex-direction: column; }
 .top-app-bar {
-  height: var(--top-bar);
+  height: calc(var(--top-bar) + env(safe-area-inset-top));
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 0 8px 0 16px;
+  padding: env(safe-area-inset-top) 8px 0 16px;
   background: var(--md-sys-color-surface-container);
 }
 .titles { min-width: 0; }
@@ -243,9 +243,9 @@ button, input { font: inherit; color: inherit; }
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   flex: none;
-  height: var(--md-nav-bar-height);
+  height: calc(var(--md-nav-bar-height) + env(safe-area-inset-bottom));
   width: 100%;
-  padding: 12px 0 16px;
+  padding: 12px 0 calc(16px + env(safe-area-inset-bottom));
   background: var(--md-sys-color-surface-container);
   box-shadow: 0 -1px 0 color-mix(in srgb, var(--md-sys-color-outline-variant) 40%, transparent);
 }

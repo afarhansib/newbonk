@@ -15,6 +15,8 @@ export default function AboutDialog (props: {
       <div slot="headline">About newbonk</div>
       <div slot="content" class="about-dialog">
         <p>A Bedrock bot dashboard built with Solid and Material Web.</p>
+        <p class="card-label">Install</p>
+        <p>This panel is an installable app. On phone, open it in the browser and use Add to Home Screen / Install app. It opens fullscreen like a native panel.</p>
         <p class="card-label">Map labels</p>
         <p class="font-sample">Habbo — the quick brown fox</p>
         <p>Player names use <strong>Habbo</strong> by Omni, from the Nb Pixel Font Bundle by Nimble Beasts. That bundle is CC0.</p>
