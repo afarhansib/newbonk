@@ -399,6 +399,102 @@ md-list {
   margin: 0; color: #fff; font-family: Habbo, monospace; font-size: 32px; line-height: 32px;
   text-shadow: 1px 1px 0 #111, -1px 0 0 #111, 1px 0 0 #111, 0 -1px 0 #111, 0 1px 0 #111;
 }
+.map-area {
+  position: absolute;
+  z-index: 2;
+  top: 12px;
+  left: 12px;
+  right: 72px;
+  max-width: 320px;
+  max-height: min(58%, 420px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--md-sys-color-surface-container) 92%, transparent);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  color: var(--md-sys-color-on-surface);
+  font-size: 13px;
+  line-height: 1.35;
+}
+.map-area-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.map-area-mode {
+  appearance: none;
+  border: 0;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font: inherit;
+  cursor: pointer;
+  color: var(--md-sys-color-on-surface);
+  background: var(--md-sys-color-surface-container-highest);
+}
+.map-area-mode.on {
+  color: var(--md-sys-color-on-secondary-container);
+  background: var(--md-sys-color-secondary-container);
+}
+.map-area-mode:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.map-area-hint {
+  margin: 0;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.map-area-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 10px;
+  margin: 0;
+}
+.map-area-stats div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.map-area-stats dt {
+  margin: 0;
+  font-size: 11px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.map-area-stats dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  word-break: break-all;
+}
+.map-area-span {
+  grid-column: 1 / -1;
+}
+.map-area-span dd {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.map-area-span md-icon {
+  font-size: 16px;
+  width: 16px;
+  height: 16px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.map-area-label {
+  margin: 0;
+  font-size: 11px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.map-area-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-variant-numeric: tabular-nums;
+}
+.map-area-list li {
+  padding: 2px 0;
+}
 .map-chat {
   position: absolute; z-index: 2; left: 12px; right: 72px; bottom: 52px; max-height: 46%;
   display: flex; flex-direction: column; gap: 8px; padding: 10px;

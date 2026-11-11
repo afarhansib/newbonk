@@ -3,12 +3,18 @@ import ChatRow from '../components/ChatRow'
 import NavIcon from '../components/NavIcon'
 import { chatTail } from '../chat-feed'
 import { submitFormOnEnter } from '../form-enter'
-import { WorldMap } from '../map'
+import { type AreaSelection, type SelectUnit, WorldMap } from '../map'
 import { pixelChat } from '../prefs'
 import { postJson, state } from '../store'
 
 const SIM_KEY = 'newbonk-map-sim'
 const CHAT_KEY = 'newbonk-map-chat'
+const SELECT_KEY = 'newbonk-map-select'
+const UNIT_KEY = 'newbonk-map-select-unit'
+
+function loadUnit (): SelectUnit {
+  return sessionStorage.getItem(UNIT_KEY) === 'chunk' ? 'chunk' : 'block'
+}
 
 export default function MapScreen (props: { active: boolean }) {
   let stage: HTMLDivElement | undefined
@@ -16,12 +22,18 @@ export default function MapScreen (props: { active: boolean }) {
   let map: WorldMap | undefined
   const [showSim, setShowSim] = createSignal(sessionStorage.getItem(SIM_KEY) === '1')
   const [showChat, setShowChat] = createSignal(sessionStorage.getItem(CHAT_KEY) === '1')
+  const [selectOn, setSelectOn] = createSignal(sessionStorage.getItem(SELECT_KEY) === '1')
+  const [unit, setUnit] = createSignal<SelectUnit>(loadUnit())
+  const [selection, setSelection] = createSignal<AreaSelection | null>(null)
   const [text, setText] = createSignal('')
   const [error, setError] = createSignal('')
 
   onMount(() => {
     if (!canvas || !stage) return
     map = new WorldMap(canvas, stage, () => state(), () => props.active, () => showSim())
+    map.onSelectionChange(setSelection)
+    map.setSelectUnit(unit())
+    map.setSelectMode(selectOn())
     map.start()
     const observer = new ResizeObserver(() => map?.resize())
     observer.observe(stage)
@@ -36,6 +48,14 @@ export default function MapScreen (props: { active: boolean }) {
     showSim()
     if (props.active) map?.resize()
     if (map) map.dirty = true
+  })
+
+  createEffect(() => {
+    map?.setSelectMode(selectOn())
+  })
+
+  createEffect(() => {
+    map?.setSelectUnit(unit())
   })
 
   async function send (event: Event) {
@@ -55,6 +75,18 @@ export default function MapScreen (props: { active: boolean }) {
     const self = state()?.self
     if (self) return self.x.toFixed(1) + ', ' + self.z.toFixed(1)
     return state()?.status === 'online' ? 'Waiting for spawn' : 'Bot is offline'
+  }
+
+  function toggleSelect () {
+    const next = !selectOn()
+    setSelectOn(next)
+    sessionStorage.setItem(SELECT_KEY, next ? '1' : '0')
+    if (!next) setSelection(null)
+  }
+
+  function setSelectUnit (next: SelectUnit) {
+    setUnit(next)
+    sessionStorage.setItem(UNIT_KEY, next)
   }
 
   return (
@@ -107,7 +139,76 @@ export default function MapScreen (props: { active: boolean }) {
               <NavIcon name="map-chat" filled />
             </md-filled-tonal-icon-button>
           </Show>
+          <md-filled-tonal-icon-button
+            class={selectOn() ? 'map-tool-on' : undefined}
+            aria-label={selectOn() ? 'Turn off area select' : 'Select an area'}
+            aria-pressed={selectOn() ? 'true' : 'false'}
+            onClick={toggleSelect}
+          >
+            <NavIcon name="select" filled={selectOn()} />
+          </md-filled-tonal-icon-button>
         </div>
+        <Show when={selectOn()}>
+          <div class="map-area" onPointerDown={(event) => event.stopPropagation()}>
+            <div class="map-area-modes">
+              <button
+                type="button"
+                class={unit() === 'block' ? 'map-area-mode on' : 'map-area-mode'}
+                aria-pressed={unit() === 'block' ? 'true' : 'false'}
+                onClick={() => setSelectUnit('block')}
+              >
+                Block
+              </button>
+              <button
+                type="button"
+                class={unit() === 'chunk' ? 'map-area-mode on' : 'map-area-mode'}
+                aria-pressed={unit() === 'chunk' ? 'true' : 'false'}
+                onClick={() => setSelectUnit('chunk')}
+              >
+                Chunk
+              </button>
+              <button
+                type="button"
+                class="map-area-mode"
+                disabled={!selection()}
+                onClick={() => map?.clearSelection()}
+              >
+                Clear
+              </button>
+            </div>
+            <Show
+              when={selection()}
+              fallback={<p class="map-area-hint">Drag on the map to select {unit()}s. Pan is paused while select is on.</p>}
+            >
+              {(current) => (
+                <>
+                  <dl class="map-area-stats">
+                    <div><dt>Start</dt><dd>{current().start.x}, {current().start.z}</dd></div>
+                    <div><dt>End</dt><dd>{current().end.x}, {current().end.z}</dd></div>
+                    <div><dt>Min</dt><dd>{current().min.x}, {current().min.z}</dd></div>
+                    <div><dt>Max</dt><dd>{current().max.x}, {current().max.z}</dd></div>
+                    <div><dt>Size</dt><dd>{current().width} × {current().height}</dd></div>
+                    <div><dt>Area</dt><dd>{current().area} {current().unit}{current().area === 1 ? '' : 's'}</dd></div>
+                    <div class="map-area-span">
+                      <dt>Blocks</dt>
+                      <dd>
+                        <span>{current().blockMin.x},{current().blockMin.z}</span>
+                        <NavIcon name="arrow" />
+                        <span>{current().blockMax.x},{current().blockMax.z}</span>
+                      </dd>
+                    </div>
+                  </dl>
+                  <p class="map-area-label">Corners</p>
+                  <ul class="map-area-list">
+                    <For each={current().corners}>
+                      {(corner) => <li>{corner.label} {corner.x}, {corner.z}</li>}
+                    </For>
+                  </ul>
+                </>
+              )}
+            </Show>
+          </div>
+        </Show>
         <Show when={showChat()}>
           <div
             class={pixelChat() ? 'map-chat pixel-font' : 'map-chat'}

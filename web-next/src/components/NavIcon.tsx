@@ -9,7 +9,9 @@ const ICONS = {
   'zoom-out': 'zoom_out',
   recenter: 'my_location',
   sim: 'diamond',
-  'map-chat': 'forum'
+  'map-chat': 'forum',
+  select: 'crop_free',
+  arrow: 'arrow_forward'
 } as const
 
 export type IconName = keyof typeof ICONS

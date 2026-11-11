@@ -22,11 +22,79 @@ interface TerrainTile {
   canvas: HTMLCanvasElement
 }
 
+export type SelectUnit = 'block' | 'chunk'
+
+export interface AreaSelection {
+  unit: SelectUnit
+  /** Inclusive unit coords where the drag began. */
+  start: { x: number; z: number }
+  /** Inclusive unit coords where the drag ended. */
+  end: { x: number; z: number }
+  /** Inclusive min corner in unit coords. */
+  min: { x: number; z: number }
+  /** Inclusive max corner in unit coords. */
+  max: { x: number; z: number }
+  width: number
+  height: number
+  area: number
+  /** Inclusive world-block bounds covered by the selection. */
+  blockMin: { x: number; z: number }
+  blockMax: { x: number; z: number }
+  /** Outer corners in world blocks (NW, NE, SW, SE). */
+  corners: Array<{ label: string; x: number; z: number }>
+}
+
 const TERRAIN_CAP = 24
+const CHUNK = 16
 
 function cssColor (name: string, fallback: string) {
   const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
   return value || fallback
+}
+
+function normalizeRect (ax: number, az: number, bx: number, bz: number) {
+  return {
+    minX: Math.min(ax, bx),
+    minZ: Math.min(az, bz),
+    maxX: Math.max(ax, bx),
+    maxZ: Math.max(az, bz)
+  }
+}
+
+export function buildAreaSelection (
+  unit: SelectUnit,
+  startX: number,
+  startZ: number,
+  endX: number,
+  endZ: number
+): AreaSelection {
+  const rect = normalizeRect(startX, startZ, endX, endZ)
+  const width = rect.maxX - rect.minX + 1
+  const height = rect.maxZ - rect.minZ + 1
+  const blockMin = unit === 'chunk'
+    ? { x: rect.minX * CHUNK, z: rect.minZ * CHUNK }
+    : { x: rect.minX, z: rect.minZ }
+  const blockMax = unit === 'chunk'
+    ? { x: rect.maxX * CHUNK + CHUNK - 1, z: rect.maxZ * CHUNK + CHUNK - 1 }
+    : { x: rect.maxX, z: rect.maxZ }
+  return {
+    unit,
+    start: { x: startX, z: startZ },
+    end: { x: endX, z: endZ },
+    min: { x: rect.minX, z: rect.minZ },
+    max: { x: rect.maxX, z: rect.maxZ },
+    width,
+    height,
+    area: width * height,
+    blockMin,
+    blockMax,
+    corners: [
+      { label: 'NW', x: blockMin.x, z: blockMin.z },
+      { label: 'NE', x: blockMax.x, z: blockMin.z },
+      { label: 'SW', x: blockMin.x, z: blockMax.z },
+      { label: 'SE', x: blockMax.x, z: blockMax.z }
+    ]
+  }
 }
 
 export class WorldMap {
@@ -45,6 +113,12 @@ export class WorldMap {
   private terrainRequest = 0
   private pointers = new Map<number, { x: number; y: number }>()
   private pinch: { dist: number; scale: number } | null = null
+  private selectEnabled = false
+  private selectUnit: SelectUnit = 'block'
+  private dragStart: { x: number; z: number } | null = null
+  private dragEnd: { x: number; z: number } | null = null
+  private selection: AreaSelection | null = null
+  private onSelection: ((selection: AreaSelection | null) => void) | null = null
 
   constructor (
     private canvas: HTMLCanvasElement,
@@ -98,6 +172,66 @@ export class WorldMap {
     this.dirty = true
   }
 
+  setSelectMode (enabled: boolean) {
+    this.selectEnabled = enabled
+    this.dragStart = null
+    this.dragEnd = null
+    if (!enabled) this.clearSelection()
+    this.dirty = true
+  }
+
+  setSelectUnit (unit: SelectUnit) {
+    if (this.selectUnit === unit) return
+    this.selectUnit = unit
+    if (this.selection) {
+      this.selection = buildAreaSelection(
+        unit,
+        this.toUnit(this.selection.blockMin.x, this.selection.blockMin.z).x,
+        this.toUnit(this.selection.blockMin.x, this.selection.blockMin.z).z,
+        this.toUnit(this.selection.blockMax.x, this.selection.blockMax.z).x,
+        this.toUnit(this.selection.blockMax.x, this.selection.blockMax.z).z
+      )
+      this.emitSelection()
+    }
+    this.dirty = true
+  }
+
+  clearSelection () {
+    this.selection = null
+    this.dragStart = null
+    this.dragEnd = null
+    this.emitSelection()
+    this.dirty = true
+  }
+
+  onSelectionChange (handler: (selection: AreaSelection | null) => void) {
+    this.onSelection = handler
+  }
+
+  private emitSelection () {
+    this.onSelection?.(this.selection)
+  }
+
+  private toUnit (worldX: number, worldZ: number) {
+    if (this.selectUnit === 'chunk') {
+      return { x: Math.floor(worldX / CHUNK), z: Math.floor(worldZ / CHUNK) }
+    }
+    return { x: Math.floor(worldX), z: Math.floor(worldZ) }
+  }
+
+  private liveSelection (): AreaSelection | null {
+    if (this.dragStart && this.dragEnd) {
+      return buildAreaSelection(
+        this.selectUnit,
+        this.dragStart.x,
+        this.dragStart.z,
+        this.dragEnd.x,
+        this.dragEnd.z
+      )
+    }
+    return this.selection
+  }
+
   private pixelRatio () {
     return Math.min(window.devicePixelRatio || 1, 2)
   }
@@ -124,11 +258,35 @@ export class WorldMap {
     }
   }
 
+  private screenToWorld (clientX: number, clientY: number) {
+    const rect = this.stage.getBoundingClientRect()
+    const ratio = this.pixelRatio()
+    const sx = (clientX - rect.left) * ratio
+    const sy = (clientY - rect.top) * ratio
+    const self = this.live()?.self || null
+    const scale = this.blockScale()
+    const originX = self ? self.x : 0
+    const originZ = self ? self.z : 0
+    return {
+      x: originX + (sx - this.canvas.width / 2 - this.panX) / scale,
+      z: originZ + (sy - this.canvas.height / 2 - this.panZ) / scale
+    }
+  }
+
   private onDown = (event: PointerEvent) => {
-    if ((event.target as Element).closest?.('.map-tools, .map-chat, button, input, form')) return
+    if ((event.target as Element).closest?.('.map-tools, .map-chat, .map-area, button, input, form')) return
     this.stage.setPointerCapture(event.pointerId)
     this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+    if (this.selectEnabled && this.pointers.size === 1) {
+      const world = this.screenToWorld(event.clientX, event.clientY)
+      const unit = this.toUnit(world.x, world.z)
+      this.dragStart = unit
+      this.dragEnd = unit
+      this.dirty = true
+    }
     if (this.pointers.size === 2) {
+      this.dragStart = null
+      this.dragEnd = null
       const [a, b] = [...this.pointers.values()]
       this.pinch = { dist: Math.hypot(a.x - b.x, a.y - b.y) || 1, scale: this.pxPerBlock }
     }
@@ -141,6 +299,13 @@ export class WorldMap {
     this.pointers.set(event.pointerId, next)
     const ratio = this.pixelRatio()
     if (this.pointers.size === 1) {
+      if (this.selectEnabled && this.dragStart) {
+        const world = this.screenToWorld(event.clientX, event.clientY)
+        this.dragEnd = this.toUnit(world.x, world.z)
+        this.onSelection?.(this.liveSelection())
+        this.dirty = true
+        return
+      }
       this.panX += (next.x - previous.x) * ratio
       this.panZ += (next.y - previous.y) * ratio
       this.dirty = true
@@ -154,12 +319,25 @@ export class WorldMap {
   }
 
   private onUp = (event: PointerEvent) => {
+    if (this.selectEnabled && this.dragStart && this.dragEnd && this.pointers.size === 1) {
+      this.selection = buildAreaSelection(
+        this.selectUnit,
+        this.dragStart.x,
+        this.dragStart.z,
+        this.dragEnd.x,
+        this.dragEnd.z
+      )
+      this.emitSelection()
+      this.dragStart = null
+      this.dragEnd = null
+      this.dirty = true
+    }
     this.pointers.delete(event.pointerId)
     if (this.pointers.size < 2) this.pinch = null
   }
 
   private onWheel = (event: WheelEvent) => {
-    if ((event.target as Element).closest?.('.map-chat, input')) return
+    if ((event.target as Element).closest?.('.map-chat, .map-area, input')) return
     event.preventDefault()
     this.setZoom(this.pxPerBlock * (event.deltaY > 0 ? 1 / 1.1 : 1.1))
   }
@@ -209,7 +387,28 @@ export class WorldMap {
     }
     ctx.globalAlpha = 1
     if (this.showSim()) this.drawSim(ctx, self, ratio, bounds)
+    this.drawSelection(ctx, self, ratio)
     this.drawPins(ctx, state, self, ratio, width, height)
+  }
+
+  private drawSelection (ctx: CanvasRenderingContext2D, self: Pose | null, ratio: number) {
+    const selection = this.liveSelection()
+    if (!selection) return
+    const a = this.worldToScreen(selection.blockMin.x, selection.blockMin.z, self)
+    const b = this.worldToScreen(selection.blockMax.x + 1, selection.blockMax.z + 1, self)
+    const x = Math.min(a.sx, b.sx)
+    const y = Math.min(a.sy, b.sy)
+    const w = Math.abs(b.sx - a.sx)
+    const h = Math.abs(b.sy - a.sy)
+    ctx.fillStyle = 'rgba(164, 244, 193, 0.22)'
+    ctx.fillRect(x, y, w, h)
+    ctx.lineCap = 'square'
+    ctx.strokeStyle = '#111111'
+    ctx.lineWidth = Math.max(4, ratio * 3)
+    ctx.strokeRect(x + 0.5, y + 0.5, w, h)
+    ctx.strokeStyle = '#a4f4c1'
+    ctx.lineWidth = Math.max(2, ratio * 1.5)
+    ctx.strokeRect(x + 0.5, y + 0.5, w, h)
   }
 
   private drawSim (ctx: CanvasRenderingContext2D, self: Pose | null, ratio: number, view: Bounds) {
