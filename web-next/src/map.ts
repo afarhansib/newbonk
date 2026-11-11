@@ -129,6 +129,18 @@ export class WorldMap {
   private hover: HoverCoords | null = null
   private hoverSticky = false
   private onHover: ((hover: HoverCoords | null) => void) | null = null
+  private focusHits: Array<{
+    key: string
+    x: number
+    z: number
+    sx: number
+    sy: number
+    r: number
+    label: { x: number; y: number; w: number; h: number }
+  }> = []
+  private hoveredFocusKey: string | null = null
+  private pointerOrigin: { x: number; y: number; id: number } | null = null
+  private pointerDragged = false
 
   constructor (
     private canvas: HTMLCanvasElement,
@@ -182,6 +194,16 @@ export class WorldMap {
   recenter () {
     this.panX = 0
     this.panZ = 0
+    this.dirty = true
+  }
+
+  focusOn (x: number, z: number) {
+    const self = this.live()?.self
+    const scale = this.blockScale()
+    const originX = self ? self.x : 0
+    const originZ = self ? self.z : 0
+    this.panX = -(x - originX) * scale
+    this.panZ = -(z - originZ) * scale
     this.dirty = true
   }
 
@@ -246,7 +268,10 @@ export class WorldMap {
 
   private hoverFromEvent (event: PointerEvent) {
     if ((event.target as Element).closest?.('.map-tools, .map-chat, .map-area, button, input, form')) {
-      if (event.pointerType !== 'touch') this.setHover(null)
+      if (event.pointerType !== 'touch') {
+        this.setHover(null)
+        this.setFocusHover(null)
+      }
       return
     }
     const world = this.screenToWorld(event.clientX, event.clientY)
@@ -256,10 +281,19 @@ export class WorldMap {
       { x, z, cx: Math.floor(x / CHUNK), cz: Math.floor(z / CHUNK) },
       event.pointerType === 'touch'
     )
+    if (event.pointerType !== 'touch') this.setFocusHover(this.hitFocus(event)?.key ?? null)
+  }
+
+  private setFocusHover (key: string | null) {
+    if (this.hoveredFocusKey === key) return
+    this.hoveredFocusKey = key
+    this.stage.style.cursor = key ? 'pointer' : ''
+    this.dirty = true
   }
 
   private onLeave = () => {
     // Touch taps should keep the last coords; mouse leaving clears them.
+    this.setFocusHover(null)
     if (this.hoverSticky) return
     this.setHover(null)
   }
@@ -329,6 +363,10 @@ export class WorldMap {
     if ((event.target as Element).closest?.('.map-tools, .map-chat, .map-area, button, input, form')) return
     this.stage.setPointerCapture(event.pointerId)
     this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+    if (this.pointers.size === 1) {
+      this.pointerOrigin = { x: event.clientX, y: event.clientY, id: event.pointerId }
+      this.pointerDragged = false
+    }
     this.hoverFromEvent(event)
     if (this.selectEnabled && this.pointers.size === 1) {
       const world = this.screenToWorld(event.clientX, event.clientY)
@@ -340,6 +378,7 @@ export class WorldMap {
     if (this.pointers.size === 2) {
       this.dragStart = null
       this.dragEnd = null
+      this.pointerDragged = true
       const [a, b] = [...this.pointers.values()]
       this.pinch = { dist: Math.hypot(a.x - b.x, a.y - b.y) || 1, scale: this.pxPerBlock }
     }
@@ -353,6 +392,13 @@ export class WorldMap {
     }
     const next = { x: event.clientX, y: event.clientY }
     this.pointers.set(event.pointerId, next)
+    if (
+      this.pointerOrigin &&
+      this.pointerOrigin.id === event.pointerId &&
+      Math.hypot(next.x - this.pointerOrigin.x, next.y - this.pointerOrigin.y) > 10
+    ) {
+      this.pointerDragged = true
+    }
     const ratio = this.pixelRatio()
     if (this.pointers.size === 1) {
       if (this.selectEnabled && this.dragStart) {
@@ -377,7 +423,12 @@ export class WorldMap {
   }
 
   private onUp = (event: PointerEvent) => {
-    if (this.selectEnabled && this.dragStart && this.dragEnd && this.pointers.size === 1) {
+    const finishing = this.pointers.has(event.pointerId) && this.pointers.size === 1
+    const wasTap = finishing && this.pointerOrigin?.id === event.pointerId && !this.pointerDragged
+    if (wasTap && this.tryFocusEdge(event)) {
+      this.dragStart = null
+      this.dragEnd = null
+    } else if (this.selectEnabled && this.dragStart && this.dragEnd && finishing) {
       this.selection = buildAreaSelection(
         this.selectUnit,
         this.dragStart.x,
@@ -392,6 +443,58 @@ export class WorldMap {
     }
     this.pointers.delete(event.pointerId)
     if (this.pointers.size < 2) this.pinch = null
+    if (this.pointerOrigin?.id === event.pointerId) this.pointerOrigin = null
+  }
+
+  private tryFocusEdge (event: PointerEvent) {
+    const hit = this.hitFocus(event)
+    if (!hit) return false
+    this.focusOn(hit.x, hit.z)
+    return true
+  }
+
+  private hitFocus (event: PointerEvent) {
+    const point = this.clientToCanvas(event.clientX, event.clientY)
+    for (let i = this.focusHits.length - 1; i >= 0; i--) {
+      const hit = this.focusHits[i]
+      const inPin = Math.hypot(point.x - hit.sx, point.y - hit.sy) <= hit.r
+      const label = hit.label
+      const inLabel =
+        point.x >= label.x &&
+        point.x <= label.x + label.w &&
+        point.y >= label.y &&
+        point.y <= label.y + label.h
+      if (inPin || inLabel) return hit
+    }
+    return null
+  }
+
+  private clientToCanvas (clientX: number, clientY: number) {
+    const rect = this.stage.getBoundingClientRect()
+    const ratio = this.pixelRatio()
+    return {
+      x: (clientX - rect.left) * ratio,
+      y: (clientY - rect.top) * ratio
+    }
+  }
+
+  private pushFocusHit (
+    key: string,
+    worldX: number,
+    worldZ: number,
+    pin: { sx: number; sy: number; radius: number },
+    label: { x: number; y: number; w: number; h: number },
+    ratio: number
+  ) {
+    this.focusHits.push({
+      key,
+      x: worldX,
+      z: worldZ,
+      sx: pin.sx,
+      sy: pin.sy,
+      r: pin.radius + 10 * ratio,
+      label
+    })
   }
 
   private onWheel = (event: WheelEvent) => {
@@ -445,9 +548,12 @@ export class WorldMap {
     }
     ctx.globalAlpha = 1
     if (this.showSim()) this.drawSim(ctx, self, ratio, bounds)
+    this.focusHits = []
+    const rulerBand = this.showLabels() ? this.measureRulerBand(ctx, ratio, bounds) : 0
     this.drawSelection(ctx, self, ratio)
-    this.drawPins(ctx, state, self, ratio, width, height)
-    if (this.showLabels()) this.drawGridLabels(ctx, self, ratio, bounds, width, height)
+    this.drawPins(ctx, state, self, ratio, width, height, rulerBand)
+    if (this.showLabels()) this.drawGridLabels(ctx, self, ratio, bounds, width, height, rulerBand)
+    this.drawOffscreenIndicators(ctx, state, self, ratio, width, height, rulerBand)
   }
 
   private labelStep (scale: number, ratio: number) {
@@ -459,13 +565,32 @@ export class WorldMap {
     return steps[steps.length - 1]
   }
 
+  private measureRulerBand (ctx: CanvasRenderingContext2D, ratio: number, bounds: Bounds) {
+    const scale = this.blockScale()
+    const step = this.labelStep(scale, ratio)
+    const fontPx = Math.max(18, Math.round(20 * ratio))
+    const tick = Math.max(4, Math.round(5 * ratio))
+    const pad = Math.max(5, Math.round(5 * ratio))
+    ctx.font = `${fontPx}px Habbo, monospace`
+    let maxLabelW = ctx.measureText('0').width
+    const startZ = Math.floor(bounds.top / step) * step
+    for (let z = startZ; z <= bounds.bottom + step; z += step) {
+      maxLabelW = Math.max(maxLabelW, ctx.measureText(String(z)).width)
+    }
+    return Math.max(
+      Math.round(fontPx + 12 * ratio),
+      Math.round(maxLabelW + pad * 2 + tick)
+    )
+  }
+
   private drawGridLabels (
     ctx: CanvasRenderingContext2D,
     self: Pose | null,
     ratio: number,
     bounds: Bounds,
     width: number,
-    height: number
+    height: number,
+    band: number
   ) {
     const scale = this.blockScale()
     const step = this.labelStep(scale, ratio)
@@ -476,16 +601,6 @@ export class WorldMap {
     ctx.font = `${fontPx}px Habbo, monospace`
     ctx.textBaseline = 'middle'
     ctx.lineJoin = 'round'
-
-    const startZ = Math.floor(bounds.top / step) * step
-    let maxLabelW = ctx.measureText('0').width
-    for (let z = startZ; z <= bounds.bottom + step; z += step) {
-      maxLabelW = Math.max(maxLabelW, ctx.measureText(String(z)).width)
-    }
-    const band = Math.max(
-      Math.round(fontPx + 12 * ratio),
-      Math.round(maxLabelW + pad * 2 + tick)
-    )
 
     ctx.fillStyle = 'rgba(8, 12, 10, 0.55)'
     ctx.fillRect(0, 0, width, band)
@@ -522,6 +637,7 @@ export class WorldMap {
       ctx.fillText(label, tx, ty)
     }
 
+    const startZ = Math.floor(bounds.top / step) * step
     for (let z = startZ; z <= bounds.bottom + step; z += step) {
       const sy = this.worldToScreen(0, z, self).sy
       if (sy < band + fontPx / 2 || sy > height - fontPx / 2) continue
@@ -609,23 +725,160 @@ export class WorldMap {
     ctx.stroke()
   }
 
-  private drawPins (ctx: CanvasRenderingContext2D, state: DashState | null, self: Pose | null, ratio: number, width: number, height: number) {
-    const occupied: { x: number; y: number; w: number; h: number }[] = []
+  private frameMargins (width: number, height: number, ratio: number, rulerBand = 0, stackPad = 0) {
+    const edge = Math.max(28 * ratio, stackPad)
+    const tools = 72 * ratio
+    const inset = rulerBand > 0 ? rulerBand + 12 * ratio : edge
+    const side = Math.max(inset, stackPad)
+    return {
+      left: side,
+      top: side,
+      right: Math.max(side + 8, width - tools),
+      bottom: Math.max(side + 8, height - edge)
+    }
+  }
+
+  /** Pin at the anchor, name to the right — rigid row, vertically middle-aligned. */
+  private layoutPinLabel (
+    ctx: CanvasRenderingContext2D,
+    anchor: { sx: number; sy: number },
+    label: string,
+    fontPx: number,
+    ratio: number
+  ) {
+    const step = 2 * Math.max(1, ratio)
+    const pinRadius = (8 * step) / 2
+    const gap = Math.max(4, Math.round(fontPx * 0.3))
+    return {
+      pin: { sx: anchor.sx, sy: anchor.sy },
+      pinRadius,
+      labelX: Math.round(anchor.sx + pinRadius + gap),
+      labelY: Math.round(anchor.sy - fontPx / 2),
+      stackPad: Math.max(pinRadius, fontPx / 2) + 8 * ratio
+    }
+  }
+
+  private clampToFrame (sx: number, sy: number, frame: { left: number; right: number; top: number; bottom: number }, width: number, height: number) {
+    const { left, right, top, bottom } = frame
+    if (sx >= left && sx <= right && sy >= top && sy <= bottom) return null
+    const cx = width / 2
+    const cy = height / 2
+    const dx = sx - cx
+    const dy = sy - cy
+    if (dx === 0 && dy === 0) return { sx: cx, sy: top }
+    const candidates = [
+      dx !== 0 ? (left - cx) / dx : Infinity,
+      dx !== 0 ? (right - cx) / dx : Infinity,
+      dy !== 0 ? (top - cy) / dy : Infinity,
+      dy !== 0 ? (bottom - cy) / dy : Infinity
+    ]
+    let best = Infinity
+    for (const t of candidates) {
+      if (!(t > 0) || !Number.isFinite(t)) continue
+      const x = cx + dx * t
+      const y = cy + dy * t
+      if (x >= left - 0.5 && x <= right + 0.5 && y >= top - 0.5 && y <= bottom + 0.5 && t < best) {
+        best = t
+      }
+    }
+    if (!Number.isFinite(best)) {
+      return {
+        sx: Math.min(right, Math.max(left, sx)),
+        sy: Math.min(bottom, Math.max(top, sy))
+      }
+    }
+    return { sx: cx + dx * best, sy: cy + dy * best }
+  }
+
+  private drawOffscreenIndicators (
+    ctx: CanvasRenderingContext2D,
+    state: DashState | null,
+    self: Pose | null,
+    ratio: number,
+    width: number,
+    height: number,
+    rulerBand: number
+  ) {
+    const fontPx = 28 * Math.max(1, ratio)
+    const sample = this.layoutPinLabel(ctx, { sx: 0, sy: 0 }, 'Player', fontPx, ratio)
+    const frame = this.frameMargins(width, height, ratio, rulerBand, sample.stackPad)
+
+    const drawEdge = (
+      key: string,
+      worldX: number,
+      worldZ: number,
+      color: string,
+      hidden: boolean,
+      label: string
+    ) => {
+      const point = this.worldToScreen(worldX, worldZ, self)
+      const edge = this.clampToFrame(point.sx, point.sy, frame, width, height)
+      if (!edge) return
+      const hovered = this.hoveredFocusKey === key
+      const layout = this.layoutPinLabel(ctx, edge, label, fontPx, ratio)
+      const pin = this.drawPin(ctx, layout.pin, color, hidden, ratio, hovered)
+      const plate = this.drawNameplate(ctx, label, layout.labelX, layout.labelY, fontPx, hovered)
+      this.pushFocusHit(key, worldX, worldZ, pin, plate, ratio)
+    }
+
+    for (const player of state?.players || []) {
+      if (player.self || !player.hasPosition) continue
+      drawEdge(
+        'player:' + player.id,
+        player.x,
+        player.z,
+        player.color || '#89d7a6',
+        player.hidden,
+        player.hidden ? (player.name || 'Player') + ' hidden' : (player.name || 'Player')
+      )
+    }
+
+    if (self) {
+      drawEdge(
+        'self',
+        self.x,
+        self.z,
+        cssColor('--md-sys-color-primary', '#89d7a6'),
+        false,
+        state?.username || 'You'
+      )
+    }
+  }
+
+  private drawPins (
+    ctx: CanvasRenderingContext2D,
+    state: DashState | null,
+    self: Pose | null,
+    ratio: number,
+    width: number,
+    height: number,
+    rulerBand: number
+  ) {
     const fontPx = 32 * Math.max(1, ratio)
-    this.drawNameplate(ctx, 'N', Math.round(width / 2 - this.textWidth(ctx, 'N', fontPx) / 2), Math.round(10 * ratio), fontPx, occupied)
+    this.drawNameplate(ctx, 'N', Math.round(width / 2 - this.textWidth(ctx, 'N', fontPx) / 2), Math.round(10 * ratio), fontPx)
+    const sample = this.layoutPinLabel(ctx, { sx: 0, sy: 0 }, 'Player', fontPx, ratio)
+    const frame = this.frameMargins(width, height, ratio, rulerBand, sample.stackPad)
     for (const player of state?.players || []) {
       if (player.self || !player.hasPosition) continue
       const point = this.worldToScreen(player.x, player.z, self)
-      if (point.sx < -48 || point.sy < -48 || point.sx > width + 48 || point.sy > height + 48) continue
-      const pin = this.drawPin(ctx, point, player.color || '#89d7a6', player.hidden, ratio)
+      if (this.clampToFrame(point.sx, point.sy, frame, width, height)) continue
+      const key = 'player:' + player.id
+      const hovered = this.hoveredFocusKey === key
       const label = player.hidden ? (player.name || 'Player') + ' hidden' : (player.name || 'Player')
-      this.drawNameplate(ctx, label, pin.sx + pin.radius + fontPx * 0.35, pin.sy - fontPx / 2, fontPx, occupied)
+      const layout = this.layoutPinLabel(ctx, point, label, fontPx, ratio)
+      const pin = this.drawPin(ctx, layout.pin, player.color || '#89d7a6', player.hidden, ratio, hovered)
+      const plate = this.drawNameplate(ctx, label, layout.labelX, layout.labelY, fontPx, hovered)
+      this.pushFocusHit(key, player.x, player.z, pin, plate, ratio)
     }
     if (!self) return
     const here = this.worldToScreen(self.x, self.z, self)
+    if (this.clampToFrame(here.sx, here.sy, frame, width, height)) return
     const yaw = (self.yaw * Math.PI) / 180
     const nose = 16 * ratio
-    const pin = this.drawPin(ctx, here, cssColor('--md-sys-color-primary', '#89d7a6'), false, ratio)
+    const hovered = this.hoveredFocusKey === 'self'
+    const selfLabel = state?.username || 'You'
+    const layout = this.layoutPinLabel(ctx, here, selfLabel, fontPx, ratio)
+    const pin = this.drawPin(ctx, layout.pin, cssColor('--md-sys-color-primary', '#89d7a6'), false, ratio, hovered)
     ctx.lineCap = 'round'
     ctx.strokeStyle = '#141414'
     ctx.lineWidth = Math.max(4, ratio * 3)
@@ -636,7 +889,8 @@ export class WorldMap {
     ctx.strokeStyle = '#ffffff'
     ctx.lineWidth = Math.max(2, ratio * 1.5)
     ctx.stroke()
-    this.drawNameplate(ctx, state?.username || 'You', pin.sx + pin.radius + fontPx * 0.35, pin.sy - fontPx / 2, fontPx, [])
+    const plate = this.drawNameplate(ctx, selfLabel, layout.labelX, layout.labelY, fontPx, hovered)
+    this.pushFocusHit('self', self.x, self.z, pin, plate, ratio)
   }
 
   private textWidth (ctx: CanvasRenderingContext2D, text: string, px: number) {
@@ -645,31 +899,47 @@ export class WorldMap {
     return ctx.measureText(text).width
   }
 
-  private drawNameplate (ctx: CanvasRenderingContext2D, text: string, x: number, y: number, px: number, occupied: { x: number; y: number; w: number; h: number }[]) {
+  private drawNameplate (
+    ctx: CanvasRenderingContext2D,
+    text: string,
+    x: number,
+    y: number,
+    px: number,
+    hovered = false
+  ) {
     const width = this.textWidth(ctx, text, px)
     const pad = Math.max(3, Math.round(px / 6))
     const plate = { x: x - pad, y: y - pad, w: width + pad * 2, h: px + pad * 2 }
-    for (const other of occupied) {
-      if (plate.x < other.x + other.w && plate.x + plate.w > other.x && plate.y < other.y + other.h && plate.y + plate.h > other.y) return
-    }
-    occupied.push(plate)
     ctx.font = `${px}px Habbo, monospace`
     ctx.textBaseline = 'top'
     ctx.lineJoin = 'round'
     ctx.lineWidth = Math.max(3, Math.round(px / 10))
-    ctx.strokeStyle = '#111111'
+    ctx.strokeStyle = hovered ? '#ffffff' : '#111111'
     ctx.strokeText(text, x, y)
-    ctx.fillStyle = '#ffffff'
+    ctx.fillStyle = hovered ? cssColor('--md-sys-color-primary', '#a4f4c1') : '#ffffff'
     ctx.fillText(text, x, y)
+    return plate
   }
 
-  private drawPin (ctx: CanvasRenderingContext2D, point: { sx: number; sy: number }, color: string, hidden: boolean, ratio: number) {
+  private drawPin (
+    ctx: CanvasRenderingContext2D,
+    point: { sx: number; sy: number },
+    color: string,
+    hidden: boolean,
+    ratio: number,
+    hovered = false
+  ) {
     const step = 2 * Math.max(1, ratio)
     const sx = Math.round(point.sx)
     const sy = Math.round(point.sy)
     const span = 8 * step
     const originX = Math.round(sx - span / 2)
     const originY = Math.round(sy - span / 2)
+    if (hovered) {
+      ctx.strokeStyle = '#ffffff'
+      ctx.lineWidth = Math.max(2, ratio)
+      ctx.strokeRect(originX - step, originY - step, span + step * 2, span + step * 2)
+    }
     drawPixelPin(ctx, originX, originY, color, hidden, step)
     return { sx, sy, radius: span / 2 }
   }
