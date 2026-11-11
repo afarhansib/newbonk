@@ -12,7 +12,9 @@ const ICONS = {
   'map-chat': 'forum',
   select: 'crop_free',
   arrow: 'arrow_forward',
-  labels: 'straighten'
+  labels: 'straighten',
+  'view-3d': 'view_in_ar',
+  cull: 'flip_to_front'
 } as const
 
 export type IconName = keyof typeof ICONS

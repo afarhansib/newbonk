@@ -4,6 +4,7 @@ import NavIcon from '../components/NavIcon'
 import { chatTail } from '../chat-feed'
 import { submitFormOnEnter } from '../form-enter'
 import { type AreaSelection, type HoverCoords, type SelectUnit, WorldMap } from '../map'
+import { WorldMap3D } from '../map3d'
 import { pixelChat } from '../prefs'
 import { postJson, state } from '../store'
 
@@ -12,19 +13,31 @@ const CHAT_KEY = 'newbonk-map-chat'
 const SELECT_KEY = 'newbonk-map-select'
 const UNIT_KEY = 'newbonk-map-select-unit'
 const LABELS_KEY = 'newbonk-map-labels'
+const MODE_KEY = 'newbonk-map-mode'
+const CULL_KEY = 'newbonk-map-3d-cull'
+
+type MapMode = '2d' | '3d'
 
 function loadUnit (): SelectUnit {
   return sessionStorage.getItem(UNIT_KEY) === 'chunk' ? 'chunk' : 'block'
 }
 
+function loadMode (): MapMode {
+  return sessionStorage.getItem(MODE_KEY) === '3d' ? '3d' : '2d'
+}
+
 export default function MapScreen (props: { active: boolean }) {
   let stage: HTMLDivElement | undefined
-  let canvas: HTMLCanvasElement | undefined
+  let canvas2d: HTMLCanvasElement | undefined
+  let canvas3d: HTMLCanvasElement | undefined
   let map: WorldMap | undefined
+  let map3d: WorldMap3D | undefined
+  const [mode, setMode] = createSignal<MapMode>(loadMode())
   const [showSim, setShowSim] = createSignal(sessionStorage.getItem(SIM_KEY) === '1')
   const [showChat, setShowChat] = createSignal(sessionStorage.getItem(CHAT_KEY) === '1')
   const [showLabels, setShowLabels] = createSignal(sessionStorage.getItem(LABELS_KEY) === '1')
   const [selectOn, setSelectOn] = createSignal(sessionStorage.getItem(SELECT_KEY) === '1')
+  const [cullFaces, setCullFaces] = createSignal(sessionStorage.getItem(CULL_KEY) !== '0')
   const [unit, setUnit] = createSignal<SelectUnit>(loadUnit())
   const [selection, setSelection] = createSignal<AreaSelection | null>(null)
   const [hover, setHover] = createSignal<HoverCoords | null>(null)
@@ -32,18 +45,25 @@ export default function MapScreen (props: { active: boolean }) {
   const [error, setError] = createSignal('')
 
   onMount(() => {
-    if (!canvas || !stage) return
-    map = new WorldMap(canvas, stage, () => state(), () => props.active, () => showSim(), () => showLabels())
+    if (!stage || !canvas2d || !canvas3d) return
+    map = new WorldMap(canvas2d, stage, () => state(), () => props.active && mode() === '2d', () => showSim(), () => showLabels())
     map.onSelectionChange(setSelection)
     map.onHoverChange(setHover)
     map.setSelectUnit(unit())
-    map.setSelectMode(selectOn())
+    map.setSelectMode(selectOn() && mode() === '2d')
     map.start()
-    const observer = new ResizeObserver(() => map?.resize())
+    map3d = new WorldMap3D(canvas3d, stage, () => state(), () => props.active && mode() === '3d')
+    map3d.setCullFaces(cullFaces())
+    map3d.start()
+    const observer = new ResizeObserver(() => {
+      map?.resize()
+      map3d?.resize()
+    })
     observer.observe(stage)
     onCleanup(() => {
       observer.disconnect()
       map?.stop()
+      map3d?.stop()
     })
   })
 
@@ -51,16 +71,25 @@ export default function MapScreen (props: { active: boolean }) {
     state()
     showSim()
     showLabels()
-    if (props.active) map?.resize()
+    mode()
+    if (props.active) {
+      map?.resize()
+      map3d?.resize()
+    }
     if (map) map.dirty = true
+    map3d?.markDirty()
   })
 
   createEffect(() => {
-    map?.setSelectMode(selectOn())
+    map?.setSelectMode(selectOn() && mode() === '2d')
   })
 
   createEffect(() => {
     map?.setSelectUnit(unit())
+  })
+
+  createEffect(() => {
+    map3d?.setCullFaces(cullFaces())
   })
 
   async function send (event: Event) {
@@ -77,6 +106,11 @@ export default function MapScreen (props: { active: boolean }) {
   }
 
   const chip = () => {
+    if (mode() === '3d') {
+      const self = state()?.self
+      if (self) return self.x.toFixed(1) + ', ' + self.y.toFixed(1) + ', ' + self.z.toFixed(1)
+      return state()?.status === 'online' ? 'Waiting for spawn' : 'Bot is offline'
+    }
     const cursor = hover()
     if (cursor) return cursor.x + ', ' + cursor.z
     const self = state()?.self
@@ -96,34 +130,99 @@ export default function MapScreen (props: { active: boolean }) {
     sessionStorage.setItem(UNIT_KEY, next)
   }
 
+  function toggleMode () {
+    const next: MapMode = mode() === '2d' ? '3d' : '2d'
+    setMode(next)
+    sessionStorage.setItem(MODE_KEY, next)
+    if (next === '3d') {
+      map?.setSelectMode(false)
+    } else {
+      map?.setSelectMode(selectOn())
+      if (map) map.dirty = true
+    }
+    queueMicrotask(() => {
+      map?.resize()
+      map3d?.resize()
+      map3d?.markDirty()
+    })
+  }
+
+  function zoomIn () {
+    if (mode() === '3d') map3d?.zoomIn()
+    else map?.zoomIn()
+  }
+
+  function zoomOut () {
+    if (mode() === '3d') map3d?.zoomOut()
+    else map?.zoomOut()
+  }
+
+  function recenter () {
+    if (mode() === '3d') map3d?.recenter()
+    else map?.recenter()
+  }
+
   return (
     <section class="screen map-screen active">
       <div class="map-stage" ref={stage}>
-        <canvas ref={canvas} />
+        <canvas
+          ref={canvas2d}
+          class="map-canvas-2d"
+          style={{ display: mode() === '2d' ? 'block' : 'none' }}
+        />
+        <canvas
+          ref={canvas3d}
+          class="map-canvas-3d"
+          style={{ display: mode() === '3d' ? 'block' : 'none' }}
+        />
         <div class="map-tools">
-          <md-filled-tonal-icon-button aria-label="Zoom in" onClick={() => map?.zoomIn()}><NavIcon name="zoom-in" /></md-filled-tonal-icon-button>
-          <md-filled-tonal-icon-button aria-label="Zoom out" onClick={() => map?.zoomOut()}><NavIcon name="zoom-out" /></md-filled-tonal-icon-button>
-          <md-filled-tonal-icon-button aria-label="Recenter on the bot" onClick={() => map?.recenter()}><NavIcon name="recenter" /></md-filled-tonal-icon-button>
-          <Show
-            when={showSim()}
-            fallback={
-              <md-filled-tonal-icon-button
-                aria-label="Show simulation distance"
-                aria-pressed="false"
-                onClick={() => { setShowSim(true); sessionStorage.setItem(SIM_KEY, '1') }}
-              >
-                <NavIcon name="sim" />
-              </md-filled-tonal-icon-button>
-            }
+          <md-filled-tonal-icon-button
+            class={mode() === '3d' ? 'map-tool-on' : undefined}
+            aria-label={mode() === '3d' ? 'Switch to 2D map' : 'Switch to 3D sections'}
+            aria-pressed={mode() === '3d' ? 'true' : 'false'}
+            onClick={toggleMode}
           >
+            <NavIcon name="view-3d" filled={mode() === '3d'} />
+          </md-filled-tonal-icon-button>
+          <md-filled-tonal-icon-button aria-label="Zoom in" onClick={zoomIn}><NavIcon name="zoom-in" /></md-filled-tonal-icon-button>
+          <md-filled-tonal-icon-button aria-label="Zoom out" onClick={zoomOut}><NavIcon name="zoom-out" /></md-filled-tonal-icon-button>
+          <md-filled-tonal-icon-button aria-label="Recenter on the bot" onClick={recenter}><NavIcon name="recenter" /></md-filled-tonal-icon-button>
+          <Show when={mode() === '3d'}>
             <md-filled-tonal-icon-button
-              class="map-tool-on"
-              aria-label="Hide simulation distance"
-              aria-pressed="true"
-              onClick={() => { setShowSim(false); sessionStorage.setItem(SIM_KEY, '0') }}
+              class={cullFaces() ? 'map-tool-on' : undefined}
+              aria-label={cullFaces() ? 'Disable face culling' : 'Enable face culling'}
+              aria-pressed={cullFaces() ? 'true' : 'false'}
+              onClick={() => {
+                const next = !cullFaces()
+                setCullFaces(next)
+                sessionStorage.setItem(CULL_KEY, next ? '1' : '0')
+              }}
             >
-              <NavIcon name="sim" filled />
+              <NavIcon name="cull" filled={cullFaces()} />
             </md-filled-tonal-icon-button>
+          </Show>
+          <Show when={mode() === '2d'}>
+            <Show
+              when={showSim()}
+              fallback={
+                <md-filled-tonal-icon-button
+                  aria-label="Show simulation distance"
+                  aria-pressed="false"
+                  onClick={() => { setShowSim(true); sessionStorage.setItem(SIM_KEY, '1') }}
+                >
+                  <NavIcon name="sim" />
+                </md-filled-tonal-icon-button>
+              }
+            >
+              <md-filled-tonal-icon-button
+                class="map-tool-on"
+                aria-label="Hide simulation distance"
+                aria-pressed="true"
+                onClick={() => { setShowSim(false); sessionStorage.setItem(SIM_KEY, '0') }}
+              >
+                <NavIcon name="sim" filled />
+              </md-filled-tonal-icon-button>
+            </Show>
           </Show>
           <Show
             when={showChat()}
@@ -146,28 +245,30 @@ export default function MapScreen (props: { active: boolean }) {
               <NavIcon name="map-chat" filled />
             </md-filled-tonal-icon-button>
           </Show>
-          <md-filled-tonal-icon-button
-            class={selectOn() ? 'map-tool-on' : undefined}
-            aria-label={selectOn() ? 'Turn off area select' : 'Select an area'}
-            aria-pressed={selectOn() ? 'true' : 'false'}
-            onClick={toggleSelect}
-          >
-            <NavIcon name="select" filled={selectOn()} />
-          </md-filled-tonal-icon-button>
-          <md-filled-tonal-icon-button
-            class={showLabels() ? 'map-tool-on' : undefined}
-            aria-label={showLabels() ? 'Hide grid labels' : 'Show grid labels'}
-            aria-pressed={showLabels() ? 'true' : 'false'}
-            onClick={() => {
-              const next = !showLabels()
-              setShowLabels(next)
-              sessionStorage.setItem(LABELS_KEY, next ? '1' : '0')
-            }}
-          >
-            <NavIcon name="labels" filled={showLabels()} />
-          </md-filled-tonal-icon-button>
+          <Show when={mode() === '2d'}>
+            <md-filled-tonal-icon-button
+              class={selectOn() ? 'map-tool-on' : undefined}
+              aria-label={selectOn() ? 'Turn off area select' : 'Select an area'}
+              aria-pressed={selectOn() ? 'true' : 'false'}
+              onClick={toggleSelect}
+            >
+              <NavIcon name="select" filled={selectOn()} />
+            </md-filled-tonal-icon-button>
+            <md-filled-tonal-icon-button
+              class={showLabels() ? 'map-tool-on' : undefined}
+              aria-label={showLabels() ? 'Hide grid labels' : 'Show grid labels'}
+              aria-pressed={showLabels() ? 'true' : 'false'}
+              onClick={() => {
+                const next = !showLabels()
+                setShowLabels(next)
+                sessionStorage.setItem(LABELS_KEY, next ? '1' : '0')
+              }}
+            >
+              <NavIcon name="labels" filled={showLabels()} />
+            </md-filled-tonal-icon-button>
+          </Show>
         </div>
-        <Show when={selectOn()}>
+        <Show when={mode() === '2d' && selectOn()}>
           <div class="map-area" onPointerDown={(event) => event.stopPropagation()}>
             <div class="map-area-modes">
               <button

@@ -292,6 +292,7 @@ export class WorldMap {
   }
 
   private onLeave = () => {
+    if (!this.active()) return
     // Touch taps should keep the last coords; mouse leaving clears them.
     this.setFocusHover(null)
     if (this.hoverSticky) return
@@ -360,6 +361,7 @@ export class WorldMap {
   }
 
   private onDown = (event: PointerEvent) => {
+    if (!this.active()) return
     if ((event.target as Element).closest?.('.map-tools, .map-chat, .map-area, button, input, form')) return
     this.stage.setPointerCapture(event.pointerId)
     this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
@@ -385,6 +387,7 @@ export class WorldMap {
   }
 
   private onMove = (event: PointerEvent) => {
+    if (!this.active()) return
     const previous = this.pointers.get(event.pointerId)
     if (!previous) {
       this.hoverFromEvent(event)
@@ -498,6 +501,7 @@ export class WorldMap {
   }
 
   private onWheel = (event: WheelEvent) => {
+    if (!this.active()) return
     if ((event.target as Element).closest?.('.map-chat, .map-area, input')) return
     event.preventDefault()
     this.setZoom(this.pxPerBlock * (event.deltaY > 0 ? 1 / 1.1 : 1.1))

@@ -373,6 +373,8 @@ md-list {
 
 .map-stage { position: relative; flex: 1; min-height: 0; touch-action: none; background: var(--md-sys-color-surface-container-low); }
 .map-stage canvas { width: 100%; height: 100%; display: block; }
+.map-stage canvas.map-canvas-2d,
+.map-stage canvas.map-canvas-3d { position: absolute; inset: 0; }
 .map-tools {
   position: absolute;
   z-index: 3;
