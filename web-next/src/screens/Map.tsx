@@ -3,7 +3,7 @@ import ChatRow from '../components/ChatRow'
 import NavIcon from '../components/NavIcon'
 import { chatTail } from '../chat-feed'
 import { submitFormOnEnter } from '../form-enter'
-import { type AreaSelection, type SelectUnit, WorldMap } from '../map'
+import { type AreaSelection, type HoverCoords, type SelectUnit, WorldMap } from '../map'
 import { pixelChat } from '../prefs'
 import { postJson, state } from '../store'
 
@@ -25,6 +25,7 @@ export default function MapScreen (props: { active: boolean }) {
   const [selectOn, setSelectOn] = createSignal(sessionStorage.getItem(SELECT_KEY) === '1')
   const [unit, setUnit] = createSignal<SelectUnit>(loadUnit())
   const [selection, setSelection] = createSignal<AreaSelection | null>(null)
+  const [hover, setHover] = createSignal<HoverCoords | null>(null)
   const [text, setText] = createSignal('')
   const [error, setError] = createSignal('')
 
@@ -32,6 +33,7 @@ export default function MapScreen (props: { active: boolean }) {
     if (!canvas || !stage) return
     map = new WorldMap(canvas, stage, () => state(), () => props.active, () => showSim())
     map.onSelectionChange(setSelection)
+    map.onHoverChange(setHover)
     map.setSelectUnit(unit())
     map.setSelectMode(selectOn())
     map.start()
@@ -72,6 +74,8 @@ export default function MapScreen (props: { active: boolean }) {
   }
 
   const chip = () => {
+    const cursor = hover()
+    if (cursor) return cursor.x + ', ' + cursor.z
     const self = state()?.self
     if (self) return self.x.toFixed(1) + ', ' + self.z.toFixed(1)
     return state()?.status === 'online' ? 'Waiting for spawn' : 'Bot is offline'

@@ -24,6 +24,13 @@ interface TerrainTile {
 
 export type SelectUnit = 'block' | 'chunk'
 
+export interface HoverCoords {
+  x: number
+  z: number
+  cx: number
+  cz: number
+}
+
 export interface AreaSelection {
   unit: SelectUnit
   /** Inclusive unit coords where the drag began. */
@@ -119,6 +126,9 @@ export class WorldMap {
   private dragEnd: { x: number; z: number } | null = null
   private selection: AreaSelection | null = null
   private onSelection: ((selection: AreaSelection | null) => void) | null = null
+  private hover: HoverCoords | null = null
+  private hoverSticky = false
+  private onHover: ((hover: HoverCoords | null) => void) | null = null
 
   constructor (
     private canvas: HTMLCanvasElement,
@@ -139,6 +149,7 @@ export class WorldMap {
     this.stage.addEventListener('pointermove', this.onMove)
     this.stage.addEventListener('pointerup', this.onUp)
     this.stage.addEventListener('pointercancel', this.onUp)
+    this.stage.addEventListener('pointerleave', this.onLeave)
     this.stage.addEventListener('wheel', this.onWheel, { passive: false })
     document.fonts.load('32px Habbo').then(() => { this.dirty = true })
   }
@@ -149,6 +160,7 @@ export class WorldMap {
     this.stage.removeEventListener('pointermove', this.onMove)
     this.stage.removeEventListener('pointerup', this.onUp)
     this.stage.removeEventListener('pointercancel', this.onUp)
+    this.stage.removeEventListener('pointerleave', this.onLeave)
     this.stage.removeEventListener('wheel', this.onWheel)
   }
 
@@ -208,8 +220,47 @@ export class WorldMap {
     this.onSelection = handler
   }
 
+  onHoverChange (handler: (hover: HoverCoords | null) => void) {
+    this.onHover = handler
+  }
+
   private emitSelection () {
     this.onSelection?.(this.selection)
+  }
+
+  private setHover (next: HoverCoords | null, sticky = false) {
+    const prev = this.hover
+    if (!next) {
+      if (!prev && !this.hoverSticky) return
+      this.hover = null
+      this.hoverSticky = false
+      this.onHover?.(null)
+      return
+    }
+    if (prev && prev.x === next.x && prev.z === next.z && this.hoverSticky === sticky) return
+    this.hover = next
+    this.hoverSticky = sticky
+    this.onHover?.(next)
+  }
+
+  private hoverFromEvent (event: PointerEvent) {
+    if ((event.target as Element).closest?.('.map-tools, .map-chat, .map-area, button, input, form')) {
+      if (event.pointerType !== 'touch') this.setHover(null)
+      return
+    }
+    const world = this.screenToWorld(event.clientX, event.clientY)
+    const x = Math.floor(world.x)
+    const z = Math.floor(world.z)
+    this.setHover(
+      { x, z, cx: Math.floor(x / CHUNK), cz: Math.floor(z / CHUNK) },
+      event.pointerType === 'touch'
+    )
+  }
+
+  private onLeave = () => {
+    // Touch taps should keep the last coords; mouse leaving clears them.
+    if (this.hoverSticky) return
+    this.setHover(null)
   }
 
   private toUnit (worldX: number, worldZ: number) {
@@ -277,6 +328,7 @@ export class WorldMap {
     if ((event.target as Element).closest?.('.map-tools, .map-chat, .map-area, button, input, form')) return
     this.stage.setPointerCapture(event.pointerId)
     this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+    this.hoverFromEvent(event)
     if (this.selectEnabled && this.pointers.size === 1) {
       const world = this.screenToWorld(event.clientX, event.clientY)
       const unit = this.toUnit(world.x, world.z)
@@ -294,7 +346,10 @@ export class WorldMap {
 
   private onMove = (event: PointerEvent) => {
     const previous = this.pointers.get(event.pointerId)
-    if (!previous) return
+    if (!previous) {
+      this.hoverFromEvent(event)
+      return
+    }
     const next = { x: event.clientX, y: event.clientY }
     this.pointers.set(event.pointerId, next)
     const ratio = this.pixelRatio()
@@ -303,11 +358,13 @@ export class WorldMap {
         const world = this.screenToWorld(event.clientX, event.clientY)
         this.dragEnd = this.toUnit(world.x, world.z)
         this.onSelection?.(this.liveSelection())
+        this.hoverFromEvent(event)
         this.dirty = true
         return
       }
       this.panX += (next.x - previous.x) * ratio
       this.panZ += (next.y - previous.y) * ratio
+      this.hoverFromEvent(event)
       this.dirty = true
       return
     }
