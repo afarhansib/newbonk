@@ -11,6 +11,7 @@ const SIM_KEY = 'newbonk-map-sim'
 const CHAT_KEY = 'newbonk-map-chat'
 const SELECT_KEY = 'newbonk-map-select'
 const UNIT_KEY = 'newbonk-map-select-unit'
+const LABELS_KEY = 'newbonk-map-labels'
 
 function loadUnit (): SelectUnit {
   return sessionStorage.getItem(UNIT_KEY) === 'chunk' ? 'chunk' : 'block'
@@ -22,6 +23,7 @@ export default function MapScreen (props: { active: boolean }) {
   let map: WorldMap | undefined
   const [showSim, setShowSim] = createSignal(sessionStorage.getItem(SIM_KEY) === '1')
   const [showChat, setShowChat] = createSignal(sessionStorage.getItem(CHAT_KEY) === '1')
+  const [showLabels, setShowLabels] = createSignal(sessionStorage.getItem(LABELS_KEY) === '1')
   const [selectOn, setSelectOn] = createSignal(sessionStorage.getItem(SELECT_KEY) === '1')
   const [unit, setUnit] = createSignal<SelectUnit>(loadUnit())
   const [selection, setSelection] = createSignal<AreaSelection | null>(null)
@@ -31,7 +33,7 @@ export default function MapScreen (props: { active: boolean }) {
 
   onMount(() => {
     if (!canvas || !stage) return
-    map = new WorldMap(canvas, stage, () => state(), () => props.active, () => showSim())
+    map = new WorldMap(canvas, stage, () => state(), () => props.active, () => showSim(), () => showLabels())
     map.onSelectionChange(setSelection)
     map.onHoverChange(setHover)
     map.setSelectUnit(unit())
@@ -48,6 +50,7 @@ export default function MapScreen (props: { active: boolean }) {
   createEffect(() => {
     state()
     showSim()
+    showLabels()
     if (props.active) map?.resize()
     if (map) map.dirty = true
   })
@@ -150,6 +153,18 @@ export default function MapScreen (props: { active: boolean }) {
             onClick={toggleSelect}
           >
             <NavIcon name="select" filled={selectOn()} />
+          </md-filled-tonal-icon-button>
+          <md-filled-tonal-icon-button
+            class={showLabels() ? 'map-tool-on' : undefined}
+            aria-label={showLabels() ? 'Hide grid labels' : 'Show grid labels'}
+            aria-pressed={showLabels() ? 'true' : 'false'}
+            onClick={() => {
+              const next = !showLabels()
+              setShowLabels(next)
+              sessionStorage.setItem(LABELS_KEY, next ? '1' : '0')
+            }}
+          >
+            <NavIcon name="labels" filled={showLabels()} />
           </md-filled-tonal-icon-button>
         </div>
         <Show when={selectOn()}>

@@ -135,7 +135,8 @@ export class WorldMap {
     private stage: HTMLElement,
     private live: () => DashState | null,
     private active: () => boolean,
-    private showSim: () => boolean
+    private showSim: () => boolean,
+    private showLabels: () => boolean = () => false
   ) {}
 
   start () {
@@ -446,6 +447,98 @@ export class WorldMap {
     if (this.showSim()) this.drawSim(ctx, self, ratio, bounds)
     this.drawSelection(ctx, self, ratio)
     this.drawPins(ctx, state, self, ratio, width, height)
+    if (this.showLabels()) this.drawGridLabels(ctx, self, ratio, bounds, width, height)
+  }
+
+  private labelStep (scale: number, ratio: number) {
+    const minPx = 72 * ratio
+    const steps = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192]
+    for (const step of steps) {
+      if (step * scale >= minPx) return step
+    }
+    return steps[steps.length - 1]
+  }
+
+  private drawGridLabels (
+    ctx: CanvasRenderingContext2D,
+    self: Pose | null,
+    ratio: number,
+    bounds: Bounds,
+    width: number,
+    height: number
+  ) {
+    const scale = this.blockScale()
+    const step = this.labelStep(scale, ratio)
+    const fontPx = Math.max(18, Math.round(20 * ratio))
+    const tick = Math.max(4, Math.round(5 * ratio))
+    const pad = Math.max(5, Math.round(5 * ratio))
+
+    ctx.font = `${fontPx}px Habbo, monospace`
+    ctx.textBaseline = 'middle'
+    ctx.lineJoin = 'round'
+
+    const startZ = Math.floor(bounds.top / step) * step
+    let maxLabelW = ctx.measureText('0').width
+    for (let z = startZ; z <= bounds.bottom + step; z += step) {
+      maxLabelW = Math.max(maxLabelW, ctx.measureText(String(z)).width)
+    }
+    const band = Math.max(
+      Math.round(fontPx + 12 * ratio),
+      Math.round(maxLabelW + pad * 2 + tick)
+    )
+
+    ctx.fillStyle = 'rgba(8, 12, 10, 0.55)'
+    ctx.fillRect(0, 0, width, band)
+    ctx.fillRect(0, band, band, height - band)
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)'
+    ctx.lineWidth = Math.max(1, ratio)
+    ctx.beginPath()
+    ctx.moveTo(0, band + 0.5)
+    ctx.lineTo(width, band + 0.5)
+    ctx.moveTo(band + 0.5, 0)
+    ctx.lineTo(band + 0.5, height)
+    ctx.stroke()
+
+    ctx.lineWidth = Math.max(3, Math.round(fontPx / 8))
+
+    const startX = Math.floor(bounds.left / step) * step
+    for (let x = startX; x <= bounds.right + step; x += step) {
+      const sx = this.worldToScreen(x, 0, self).sx
+      if (sx < band - 8 || sx > width + 8) continue
+      ctx.beginPath()
+      ctx.moveTo(Math.round(sx) + 0.5, band)
+      ctx.lineTo(Math.round(sx) + 0.5, band - tick)
+      ctx.strokeStyle = '#ffffff'
+      ctx.stroke()
+      const label = String(x)
+      const tw = ctx.measureText(label).width
+      const tx = Math.round(sx - tw / 2)
+      if (tx < band + pad || tx + tw > width - pad) continue
+      const ty = Math.round(band / 2)
+      ctx.strokeStyle = '#111111'
+      ctx.strokeText(label, tx, ty)
+      ctx.fillStyle = '#ffffff'
+      ctx.fillText(label, tx, ty)
+    }
+
+    for (let z = startZ; z <= bounds.bottom + step; z += step) {
+      const sy = this.worldToScreen(0, z, self).sy
+      if (sy < band + fontPx / 2 || sy > height - fontPx / 2) continue
+      ctx.beginPath()
+      ctx.moveTo(band, Math.round(sy) + 0.5)
+      ctx.lineTo(band - tick, Math.round(sy) + 0.5)
+      ctx.strokeStyle = '#ffffff'
+      ctx.stroke()
+      const label = String(z)
+      const tw = ctx.measureText(label).width
+      const tx = Math.round(band - pad - tw)
+      const ty = Math.round(sy)
+      ctx.strokeStyle = '#111111'
+      ctx.strokeText(label, Math.max(pad, tx), ty)
+      ctx.fillStyle = '#ffffff'
+      ctx.fillText(label, Math.max(pad, tx), ty)
+    }
   }
 
   private drawSelection (ctx: CanvasRenderingContext2D, self: Pose | null, ratio: number) {

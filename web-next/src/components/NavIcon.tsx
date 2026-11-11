@@ -11,7 +11,8 @@ const ICONS = {
   sim: 'diamond',
   'map-chat': 'forum',
   select: 'crop_free',
-  arrow: 'arrow_forward'
+  arrow: 'arrow_forward',
+  labels: 'straighten'
 } as const
 
 export type IconName = keyof typeof ICONS
