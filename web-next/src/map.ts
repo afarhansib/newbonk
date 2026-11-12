@@ -22,6 +22,76 @@ interface TerrainTile {
   canvas: HTMLCanvasElement
 }
 
+interface StructureHit {
+  type: number
+  x: number
+  z: number
+}
+
+interface StructureTile {
+  x: number
+  z: number
+  sx: number
+  sz: number
+  seed: string
+  dim: string
+  hits: StructureHit[]
+}
+
+export type StructureDim = 'overworld' | 'nether' | 'end'
+
+export interface StructureFilter {
+  key: string
+  types: number[]
+  label: string
+  color: string
+  dim: StructureDim
+}
+
+/** Toggleable structure groups shown on the 2D seed map. */
+export const STRUCTURE_FILTERS: StructureFilter[] = [
+  { key: 'village', types: [5], label: 'Village', color: '#c4a35a', dim: 'overworld' },
+  { key: 'pyramid', types: [1], label: 'Pyramid', color: '#e8c468', dim: 'overworld' },
+  { key: 'temple', types: [2], label: 'Temple', color: '#6fbf73', dim: 'overworld' },
+  { key: 'hut', types: [3], label: 'Hut', color: '#7cb342', dim: 'overworld' },
+  { key: 'igloo', types: [4], label: 'Igloo', color: '#e8f1ff', dim: 'overworld' },
+  { key: 'monument', types: [8], label: 'Monument', color: '#26a69a', dim: 'overworld' },
+  { key: 'mansion', types: [9], label: 'Mansion', color: '#8e24aa', dim: 'overworld' },
+  { key: 'outpost', types: [10], label: 'Outpost', color: '#ef6c00', dim: 'overworld' },
+  { key: 'ship', types: [7], label: 'Ship', color: '#8d6e63', dim: 'overworld' },
+  { key: 'ruin', types: [6], label: 'Ruin', color: '#5dade2', dim: 'overworld' },
+  { key: 'portal', types: [11], label: 'Portal', color: '#ab47bc', dim: 'overworld' },
+  { key: 'ancient', types: [13], label: 'Ancient', color: '#5c6bc0', dim: 'overworld' },
+  { key: 'trail', types: [27], label: 'Trail', color: '#a1887f', dim: 'overworld' },
+  { key: 'trial', types: [28], label: 'Trial', color: '#42a5f5', dim: 'overworld' },
+  { key: 'camp', types: [29], label: 'Camp', color: '#d4a373', dim: 'overworld' },
+  { key: 'stronghold', types: [18], label: 'Stronghold', color: '#ff7043', dim: 'overworld' },
+  { key: 'fortress', types: [22], label: 'Fortress', color: '#e53935', dim: 'nether' },
+  { key: 'bastion', types: [23], label: 'Bastion', color: '#6d4c41', dim: 'nether' },
+  { key: 'portal_n', types: [12], label: 'Portal', color: '#ab47bc', dim: 'nether' },
+  { key: 'end_city', types: [24], label: 'End City', color: '#ce93d8', dim: 'end' }
+]
+
+const STRUCTURE_META: Record<number, { key: string; label: string; color: string }> = (() => {
+  const meta: Record<number, { key: string; label: string; color: string }> = {}
+  for (const filter of STRUCTURE_FILTERS) {
+    for (const type of filter.types) {
+      meta[type] = { key: filter.key, label: filter.label, color: filter.color }
+    }
+  }
+  return meta
+})()
+
+export function defaultStructureFilters (): Record<string, boolean> {
+  const enabled: Record<string, boolean> = {}
+  for (const filter of STRUCTURE_FILTERS) enabled[filter.key] = true
+  return enabled
+}
+
+const STRUCT_MAX_EDGE = 48000
+const STRUCT_HEADER = 24
+const STRUCT_RECORD = 9
+
 export type SelectUnit = 'block' | 'chunk'
 
 export interface HoverCoords {
@@ -118,6 +188,12 @@ export class WorldMap {
   private terrainKey = ''
   private terrainTimer = 0
   private terrainRequest = 0
+  private structureTile: StructureTile | null = null
+  private structureKey = ''
+  private structureTimer = 0
+  private structureRequest = 0
+  private showStructures = false
+  private structureFilters: Record<string, boolean> = defaultStructureFilters()
   private pointers = new Map<number, { x: number; y: number }>()
   private pinch: { dist: number; scale: number } | null = null
   private selectEnabled = false
@@ -151,6 +227,22 @@ export class WorldMap {
     private showLabels: () => boolean = () => false
   ) {}
 
+  setShowStructures (enabled: boolean) {
+    if (this.showStructures === enabled) return
+    this.showStructures = enabled
+    if (!enabled) {
+      this.structureTile = null
+      this.structureKey = ''
+      clearTimeout(this.structureTimer)
+    }
+    this.dirty = true
+  }
+
+  setStructureFilters (filters: Record<string, boolean>) {
+    this.structureFilters = { ...defaultStructureFilters(), ...filters }
+    this.dirty = true
+  }
+
   start () {
     this.resize()
     const loop = () => {
@@ -169,6 +261,9 @@ export class WorldMap {
 
   stop () {
     cancelAnimationFrame(this.frameId)
+    clearTimeout(this.biomeTimer)
+    clearTimeout(this.terrainTimer)
+    clearTimeout(this.structureTimer)
     this.stage.removeEventListener('pointerdown', this.onDown)
     this.stage.removeEventListener('pointermove', this.onMove)
     this.stage.removeEventListener('pointerup', this.onUp)
@@ -267,7 +362,7 @@ export class WorldMap {
   }
 
   private hoverFromEvent (event: PointerEvent) {
-    if ((event.target as Element).closest?.('.map-tools, .map-chat, .map-area, button, input, form')) {
+    if ((event.target as Element).closest?.('.map-tools, .map-chat, .map-area, .map-structures, .map-left-panels, button, input, form')) {
       if (event.pointerType !== 'touch') {
         this.setHover(null)
         this.setFocusHover(null)
@@ -362,7 +457,7 @@ export class WorldMap {
 
   private onDown = (event: PointerEvent) => {
     if (!this.active()) return
-    if ((event.target as Element).closest?.('.map-tools, .map-chat, .map-area, button, input, form')) return
+    if ((event.target as Element).closest?.('.map-tools, .map-chat, .map-area, .map-structures, .map-left-panels, button, input, form')) return
     this.stage.setPointerCapture(event.pointerId)
     this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
     if (this.pointers.size === 1) {
@@ -532,6 +627,7 @@ export class WorldMap {
     this.drawTerrain(ctx, state, self, scale)
     this.scheduleBiomes(state, bounds)
     this.scheduleTerrain(state, bounds)
+    this.scheduleStructures(state, bounds)
     const ratio = this.pixelRatio()
     ctx.lineWidth = ratio
     ctx.strokeStyle = cssColor('--md-sys-color-outline-variant', '#3e4941')
@@ -555,6 +651,7 @@ export class WorldMap {
     this.focusHits = []
     const rulerBand = this.showLabels() ? this.measureRulerBand(ctx, ratio, bounds) : 0
     this.drawSelection(ctx, self, ratio)
+    this.drawStructures(ctx, state, self, ratio)
     this.drawPins(ctx, state, self, ratio, width, height, rulerBand)
     if (this.showLabels()) this.drawGridLabels(ctx, self, ratio, bounds, width, height, rulerBand)
     this.drawOffscreenIndicators(ctx, state, self, ratio, width, height, rulerBand)
@@ -1033,6 +1130,141 @@ export class WorldMap {
       seed: job.seed,
       dim: job.dim,
       canvas: sheet
+    }
+    this.dirty = true
+  }
+
+  private drawStructures (
+    ctx: CanvasRenderingContext2D,
+    state: DashState | null,
+    self: Pose | null,
+    ratio: number
+  ) {
+    if (!this.showStructures) return
+    const tile = this.structureTile
+    if (!tile || !state) return
+    if (tile.seed !== state.seed || tile.dim !== (state.dimension || 'overworld')) {
+      this.structureTile = null
+      return
+    }
+    const showLabels = this.pxPerBlock >= 0.4
+    const fontPx = Math.max(20, Math.round(24 * ratio))
+    const mark = Math.max(8, Math.round(10 * ratio))
+    ctx.textBaseline = 'top'
+    ctx.lineJoin = 'round'
+    for (const hit of tile.hits) {
+      const meta = STRUCTURE_META[hit.type]
+      if (!meta || this.structureFilters[meta.key] === false) continue
+      const point = this.worldToScreen(hit.x + 0.5, hit.z + 0.5, self)
+      const sx = Math.round(point.sx)
+      const sy = Math.round(point.sy)
+      const key = 'struct:' + hit.type + ':' + hit.x + ':' + hit.z
+      const hovered = this.hoveredFocusKey === key
+      ctx.fillStyle = meta.color
+      ctx.beginPath()
+      ctx.moveTo(sx, sy - mark)
+      ctx.lineTo(sx + mark, sy)
+      ctx.lineTo(sx, sy + mark)
+      ctx.lineTo(sx - mark, sy)
+      ctx.closePath()
+      ctx.fill()
+      if (hovered) {
+        ctx.strokeStyle = '#ffffff'
+        ctx.lineWidth = Math.max(3, ratio * 2)
+        ctx.stroke()
+      }
+      let plate = { x: sx - mark, y: sy - mark, w: mark * 2, h: mark * 2 }
+      if (showLabels) {
+        const label = meta.label
+        const tw = this.textWidth(ctx, label, fontPx)
+        const lx = Math.round(sx + mark + 6 * ratio)
+        const ly = Math.round(sy - fontPx / 2)
+        ctx.font = `${fontPx}px Habbo, monospace`
+        ctx.lineWidth = Math.max(3, Math.round(fontPx / 10))
+        ctx.strokeStyle = hovered ? '#ffffff' : '#111111'
+        ctx.strokeText(label, lx, ly)
+        ctx.fillStyle = hovered ? cssColor('--md-sys-color-primary', '#a4f4c1') : '#ffffff'
+        ctx.fillText(label, lx, ly)
+        plate = { x: lx - 2, y: ly - 2, w: tw + 4, h: fontPx + 4 }
+      }
+      this.pushFocusHit(key, hit.x, hit.z, { sx, sy, radius: mark }, plate, ratio)
+    }
+  }
+
+  private scheduleStructures (state: DashState | null, bounds: Bounds) {
+    if (!this.showStructures) return
+    const seed = state?.seed
+    const dim = state?.dimension || 'overworld'
+    if (!seed || seed === '0') {
+      this.structureTile = null
+      return
+    }
+    const pad = 64
+    let x = Math.floor(bounds.left) - pad
+    let z = Math.floor(bounds.top) - pad
+    let sx = Math.ceil(bounds.right - bounds.left) + pad * 2
+    let sz = Math.ceil(bounds.bottom - bounds.top) + pad * 2
+    if (sx > STRUCT_MAX_EDGE) {
+      x += Math.floor((sx - STRUCT_MAX_EDGE) / 2)
+      sx = STRUCT_MAX_EDGE
+    }
+    if (sz > STRUCT_MAX_EDGE) {
+      z += Math.floor((sz - STRUCT_MAX_EDGE) / 2)
+      sz = STRUCT_MAX_EDGE
+    }
+    sx = Math.max(1, sx)
+    sz = Math.max(1, sz)
+    const key = [seed, dim, x, z, sx, sz].join(':')
+    if (key === this.structureKey) return
+    this.structureKey = key
+    clearTimeout(this.structureTimer)
+    this.structureTimer = window.setTimeout(() => {
+      void this.requestStructures({ x, z, sx, sz, seed, dim })
+    }, 220)
+  }
+
+  private async requestStructures (job: {
+    x: number
+    z: number
+    sx: number
+    sz: number
+    seed: string
+    dim: string
+  }) {
+    const id = ++this.structureRequest
+    const params = new URLSearchParams({
+      x: String(job.x),
+      z: String(job.z),
+      sx: String(job.sx),
+      sz: String(job.sz)
+    })
+    const value = token()
+    if (value) params.set('token', value)
+    const res = await fetch('/api/structures?' + params).catch(() => null)
+    if (!res || id !== this.structureRequest || res.status === 204 || !res.ok) return
+    const buf = await res.arrayBuffer()
+    if (id !== this.structureRequest || buf.byteLength < STRUCT_HEADER) return
+    const view = new DataView(buf)
+    const count = view.getInt32(20, true)
+    if (count < 0 || STRUCT_HEADER + count * STRUCT_RECORD > buf.byteLength) return
+    const bytes = new Uint8Array(buf)
+    const hits: StructureHit[] = []
+    for (let i = 0; i < count; i++) {
+      const offset = STRUCT_HEADER + i * STRUCT_RECORD
+      hits.push({
+        type: bytes[offset],
+        x: view.getInt32(offset + 1, true),
+        z: view.getInt32(offset + 5, true)
+      })
+    }
+    this.structureTile = {
+      x: view.getInt32(0, true),
+      z: view.getInt32(4, true),
+      sx: view.getInt32(8, true),
+      sz: view.getInt32(12, true),
+      seed: job.seed,
+      dim: job.dim,
+      hits
     }
     this.dirty = true
   }

@@ -3,7 +3,15 @@ import ChatRow from '../components/ChatRow'
 import NavIcon from '../components/NavIcon'
 import { chatTail } from '../chat-feed'
 import { submitFormOnEnter } from '../form-enter'
-import { type AreaSelection, type HoverCoords, type SelectUnit, WorldMap } from '../map'
+import {
+  defaultStructureFilters,
+  STRUCTURE_FILTERS,
+  type AreaSelection,
+  type HoverCoords,
+  type SelectUnit,
+  type StructureDim,
+  WorldMap
+} from '../map'
 import { WorldMap3D } from '../map3d'
 import { pixelChat } from '../prefs'
 import { postJson, state } from '../store'
@@ -13,6 +21,8 @@ const CHAT_KEY = 'newbonk-map-chat'
 const SELECT_KEY = 'newbonk-map-select'
 const UNIT_KEY = 'newbonk-map-select-unit'
 const LABELS_KEY = 'newbonk-map-labels'
+const STRUCTURES_KEY = 'newbonk-map-structures'
+const STRUCTURE_FILTERS_KEY = 'newbonk-map-structure-filters'
 const MODE_KEY = 'newbonk-map-mode'
 const CULL_KEY = 'newbonk-map-3d-cull'
 
@@ -26,6 +36,27 @@ function loadMode (): MapMode {
   return sessionStorage.getItem(MODE_KEY) === '3d' ? '3d' : '2d'
 }
 
+function loadStructureFilters (): Record<string, boolean> {
+  const base = defaultStructureFilters()
+  try {
+    const raw = sessionStorage.getItem(STRUCTURE_FILTERS_KEY)
+    if (!raw) return base
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    for (const key of Object.keys(base)) {
+      if (typeof parsed[key] === 'boolean') base[key] = parsed[key]
+    }
+  } catch {
+    /* keep defaults */
+  }
+  return base
+}
+
+function currentDim (): StructureDim {
+  const dim = state()?.dimension
+  if (dim === 'nether' || dim === 'end') return dim
+  return 'overworld'
+}
+
 export default function MapScreen (props: { active: boolean }) {
   let stage: HTMLDivElement | undefined
   let canvas2d: HTMLCanvasElement | undefined
@@ -36,6 +67,8 @@ export default function MapScreen (props: { active: boolean }) {
   const [showSim, setShowSim] = createSignal(sessionStorage.getItem(SIM_KEY) === '1')
   const [showChat, setShowChat] = createSignal(sessionStorage.getItem(CHAT_KEY) === '1')
   const [showLabels, setShowLabels] = createSignal(sessionStorage.getItem(LABELS_KEY) === '1')
+  const [showStructures, setShowStructures] = createSignal(sessionStorage.getItem(STRUCTURES_KEY) === '1')
+  const [structureFilters, setStructureFilters] = createSignal(loadStructureFilters())
   const [selectOn, setSelectOn] = createSignal(sessionStorage.getItem(SELECT_KEY) === '1')
   const [cullFaces, setCullFaces] = createSignal(sessionStorage.getItem(CULL_KEY) !== '0')
   const [unit, setUnit] = createSignal<SelectUnit>(loadUnit())
@@ -51,6 +84,8 @@ export default function MapScreen (props: { active: boolean }) {
     map.onHoverChange(setHover)
     map.setSelectUnit(unit())
     map.setSelectMode(selectOn() && mode() === '2d')
+    map.setShowStructures(showStructures())
+    map.setStructureFilters(structureFilters())
     map.start()
     map3d = new WorldMap3D(canvas3d, stage, () => state(), () => props.active && mode() === '3d')
     map3d.setCullFaces(cullFaces())
@@ -89,8 +124,37 @@ export default function MapScreen (props: { active: boolean }) {
   })
 
   createEffect(() => {
+    map?.setShowStructures(showStructures())
+  })
+
+  createEffect(() => {
+    map?.setStructureFilters(structureFilters())
+  })
+
+  createEffect(() => {
     map3d?.setCullFaces(cullFaces())
   })
+
+  function persistStructureFilters (next: Record<string, boolean>) {
+    setStructureFilters(next)
+    sessionStorage.setItem(STRUCTURE_FILTERS_KEY, JSON.stringify(next))
+  }
+
+  function toggleStructureFilter (key: string) {
+    const next = { ...structureFilters(), [key]: !structureFilters()[key] }
+    persistStructureFilters(next)
+  }
+
+  function setDimFilters (enabled: boolean) {
+    const dim = currentDim()
+    const next = { ...structureFilters() }
+    for (const filter of STRUCTURE_FILTERS) {
+      if (filter.dim === dim) next[filter.key] = enabled
+    }
+    persistStructureFilters(next)
+  }
+
+  const dimFilters = () => STRUCTURE_FILTERS.filter((filter) => filter.dim === currentDim())
 
   async function send (event: Event) {
     event.preventDefault()
@@ -266,66 +330,105 @@ export default function MapScreen (props: { active: boolean }) {
             >
               <NavIcon name="labels" filled={showLabels()} />
             </md-filled-tonal-icon-button>
+            <md-filled-tonal-icon-button
+              class={showStructures() ? 'map-tool-on' : undefined}
+              aria-label={showStructures() ? 'Hide structures' : 'Show structures'}
+              aria-pressed={showStructures() ? 'true' : 'false'}
+              onClick={() => {
+                const next = !showStructures()
+                setShowStructures(next)
+                sessionStorage.setItem(STRUCTURES_KEY, next ? '1' : '0')
+              }}
+            >
+              <NavIcon name="structures" filled={showStructures()} />
+            </md-filled-tonal-icon-button>
           </Show>
         </div>
-        <Show when={mode() === '2d' && selectOn()}>
-          <div class="map-area" onPointerDown={(event) => event.stopPropagation()}>
-            <div class="map-area-modes">
-              <button
-                type="button"
-                class={unit() === 'block' ? 'map-area-mode on' : 'map-area-mode'}
-                aria-pressed={unit() === 'block' ? 'true' : 'false'}
-                onClick={() => setSelectUnit('block')}
-              >
-                Block
-              </button>
-              <button
-                type="button"
-                class={unit() === 'chunk' ? 'map-area-mode on' : 'map-area-mode'}
-                aria-pressed={unit() === 'chunk' ? 'true' : 'false'}
-                onClick={() => setSelectUnit('chunk')}
-              >
-                Chunk
-              </button>
-              <button
-                type="button"
-                class="map-area-mode"
-                disabled={!selection()}
-                onClick={() => map?.clearSelection()}
-              >
-                Clear
-              </button>
-            </div>
-            <Show
-              when={selection()}
-              fallback={<p class="map-area-hint">Drag on the map to select {unit()}s. Pan is paused while select is on.</p>}
-            >
-              {(current) => (
-                <>
-                  <dl class="map-area-stats">
-                    <div><dt>Start</dt><dd>{current().start.x}, {current().start.z}</dd></div>
-                    <div><dt>End</dt><dd>{current().end.x}, {current().end.z}</dd></div>
-                    <div><dt>Min</dt><dd>{current().min.x}, {current().min.z}</dd></div>
-                    <div><dt>Max</dt><dd>{current().max.x}, {current().max.z}</dd></div>
-                    <div><dt>Size</dt><dd>{current().width} × {current().height}</dd></div>
-                    <div><dt>Area</dt><dd>{current().area} {current().unit}{current().area === 1 ? '' : 's'}</dd></div>
-                    <div class="map-area-span">
-                      <dt>Blocks</dt>
-                      <dd>
-                        <span>{current().blockMin.x},{current().blockMin.z}</span>
-                        <NavIcon name="arrow" />
-                        <span>{current().blockMax.x},{current().blockMax.z}</span>
-                      </dd>
-                    </div>
-                  </dl>
-                  <p class="map-area-label">Corners</p>
-                  <ul class="map-area-list">
-                    <For each={current().corners}>
-                      {(corner) => <li>{corner.label} {corner.x}, {corner.z}</li>}
-                    </For>
-                  </ul>
-                </>
-              )}
+        <Show when={mode() === '2d' && (selectOn() || showStructures())}>
+          <div class="map-left-panels" onPointerDown={(event) => event.stopPropagation()}>
+            <Show when={selectOn()}>
+              <div class="map-area">
+                <div class="map-area-modes">
+                  <button
+                    type="button"
+                    class={unit() === 'block' ? 'map-area-mode on' : 'map-area-mode'}
+                    aria-pressed={unit() === 'block' ? 'true' : 'false'}
+                    onClick={() => setSelectUnit('block')}
+                  >
+                    Block
+                  </button>
+                  <button
+                    type="button"
+                    class={unit() === 'chunk' ? 'map-area-mode on' : 'map-area-mode'}
+                    aria-pressed={unit() === 'chunk' ? 'true' : 'false'}
+                    onClick={() => setSelectUnit('chunk')}
+                  >
+                    Chunk
+                  </button>
+                  <button
+                    type="button"
+                    class="map-area-mode"
+                    disabled={!selection()}
+                    onClick={() => map?.clearSelection()}
+                  >
+                    Clear
+                  </button>
+                </div>
+                <Show
+                  when={selection()}
+                  fallback={<p class="map-area-hint">Drag on the map to select {unit()}s. Pan is paused while select is on.</p>}
+                >
+                  {(current) => (
+                    <>
+                      <dl class="map-area-stats">
+                        <div><dt>Start</dt><dd>{current().start.x}, {current().start.z}</dd></div>
+                        <div><dt>End</dt><dd>{current().end.x}, {current().end.z}</dd></div>
+                        <div><dt>Min</dt><dd>{current().min.x}, {current().min.z}</dd></div>
+                        <div><dt>Max</dt><dd>{current().max.x}, {current().max.z}</dd></div>
+                        <div><dt>Size</dt><dd>{current().width} × {current().height}</dd></div>
+                        <div><dt>Area</dt><dd>{current().area} {current().unit}{current().area === 1 ? '' : 's'}</dd></div>
+                        <div class="map-area-span">
+                          <dt>Blocks</dt>
+                          <dd>
+                            <span>{current().blockMin.x},{current().blockMin.z}</span>
+                            <NavIcon name="arrow" />
+                            <span>{current().blockMax.x},{current().blockMax.z}</span>
+                          </dd>
+                        </div>
+                      </dl>
+                      <p class="map-area-label">Corners</p>
+                      <ul class="map-area-list">
+                        <For each={current().corners}>
+                          {(corner) => <li>{corner.label} {corner.x}, {corner.z}</li>}
+                        </For>
+                      </ul>
+                    </>
+                  )}
+                </Show>
+              </div>
+            </Show>
+            <Show when={showStructures()}>
+              <div class="map-structures">
+                <div class="map-area-modes">
+                  <button type="button" class="map-area-mode" onClick={() => setDimFilters(true)}>All</button>
+                  <button type="button" class="map-area-mode" onClick={() => setDimFilters(false)}>None</button>
+                </div>
+                <div class="map-structure-filters">
+                  <For each={dimFilters()}>
+                    {(filter) => (
+                      <button
+                        type="button"
+                        class={structureFilters()[filter.key] ? 'map-structure-chip on' : 'map-structure-chip'}
+                        aria-pressed={structureFilters()[filter.key] ? 'true' : 'false'}
+                        onClick={() => toggleStructureFilter(filter.key)}
+                      >
+                        <span class="map-structure-swatch" style={{ background: filter.color }} />
+                        {filter.label}
+                      </button>
+                    )}
+                  </For>
+                </div>
+              </div>
             </Show>
           </div>
         </Show>

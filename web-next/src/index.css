@@ -401,14 +401,25 @@ md-list {
   margin: 0; color: #fff; font-family: Habbo, monospace; font-size: 32px; line-height: 32px;
   text-shadow: 1px 1px 0 #111, -1px 0 0 #111, 1px 0 0 #111, 0 -1px 0 #111, 0 1px 0 #111;
 }
-.map-area {
+.map-left-panels {
   position: absolute;
   z-index: 2;
   top: 12px;
   left: 12px;
   right: 72px;
   max-width: 320px;
-  max-height: min(58%, 420px);
+  max-height: min(70%, 520px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+.map-left-panels > * {
+  pointer-events: auto;
+  min-height: 0;
+}
+.map-area,
+.map-structures {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -419,6 +430,44 @@ md-list {
   color: var(--md-sys-color-on-surface);
   font-size: 13px;
   line-height: 1.35;
+  overflow: auto;
+}
+.map-area {
+  max-height: min(42%, 320px);
+}
+.map-structures {
+  max-height: min(48%, 360px);
+}
+.map-structure-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.map-structure-chip {
+  appearance: none;
+  border: 0;
+  border-radius: 999px;
+  padding: 6px 10px 6px 8px;
+  font: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--md-sys-color-on-surface-variant);
+  background: var(--md-sys-color-surface-container-highest);
+  opacity: 0.55;
+}
+.map-structure-chip.on {
+  color: var(--md-sys-color-on-secondary-container);
+  background: var(--md-sys-color-secondary-container);
+  opacity: 1;
+}
+.map-structure-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  flex: 0 0 auto;
+  transform: rotate(45deg);
 }
 .map-area-modes {
   display: flex;

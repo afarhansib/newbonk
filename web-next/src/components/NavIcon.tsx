@@ -13,6 +13,7 @@ const ICONS = {
   select: 'crop_free',
   arrow: 'arrow_forward',
   labels: 'straighten',
+  structures: 'castle',
   'view-3d': 'view_in_ar',
   cull: 'flip_to_front'
 } as const
