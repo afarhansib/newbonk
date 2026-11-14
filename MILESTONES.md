@@ -60,7 +60,7 @@ Minecraft Bedrock **AFK bot** (Nethernet BDS) → later **VPS / SaaS** for frien
 - [ ] **Home anchor** — save the farm spot and add a command to walk back. Knockback and movement corrections drift the bot off the glass.
 - [ ] **Look through glass** — the map draws the roof (`tinted_glass` over the farm). A switch skips glass and shows the first solid block under it.
 - [ ] **Loot glance** — folded into **Full inventory** below.
-- [ ] **Safe deploy** — `scripts/deploy-docker.sh` rsyncs with `--delete` over `data/` and `.env`. That can wipe the VPS data dir and switch the Xbox account (`yotbu` cache key vs `sayaafkjuga`). Exclude `data/` from delete, and do not replace `.env` unless asked.
+- [x] **Safe deploy** — `scripts/deploy-docker.sh` excludes `data/` and `.env` by default; opt in with `--with-data` / `--with-env`. `--delete` only cleans included paths.
 - [ ] **Blob cache** — the disk map is instant, but every join still re-requests every section. Turn on Bedrock blob cache only after a real-client capture. A wrong `client_cache_status` kicks the bot.
 - [ ] **Chat file** — done as SQLite (`data/dashboard-chat.sqlite`). Each line is one insert. The old JSON is imported once and renamed `.imported`. The open tab keeps the latest 100 lines and loads older pages when you scroll up.
 
