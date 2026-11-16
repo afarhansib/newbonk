@@ -12,9 +12,10 @@ import {
   type StructureDim,
   WorldMap
 } from '../map'
-import { WorldMap3D } from '../map3d'
+import { type EntityFilters, type HoverInfo3D, type SectionSize, WorldMap3D } from '../map3d'
 import { pixelChat } from '../prefs'
 import { postJson, state } from '../store'
+import type { EntityCategory } from '../types'
 
 const SIM_KEY = 'newbonk-map-sim'
 const CHAT_KEY = 'newbonk-map-chat'
@@ -25,6 +26,47 @@ const STRUCTURES_KEY = 'newbonk-map-structures'
 const STRUCTURE_FILTERS_KEY = 'newbonk-map-structure-filters'
 const MODE_KEY = 'newbonk-map-mode'
 const CULL_KEY = 'newbonk-map-3d-cull'
+const ENTITIES_KEY = 'newbonk-map-3d-entities'
+const ENTITY_FILTERS_KEY = 'newbonk-map-3d-entity-filters'
+const GLASS_KEY = 'newbonk-map-3d-glass'
+const WATER_KEY = 'newbonk-map-3d-water'
+const SIZE3D_KEY = 'newbonk-map-3d-size'
+const PANEL3D_KEY = 'newbonk-map-3d-panel'
+
+const ENTITY_FILTER_DEFS: Array<{ key: EntityCategory; label: string; color: string }> = [
+  { key: 'hostile', label: 'Hostile', color: '#ef5350' },
+  { key: 'aquatic', label: 'Aquatic', color: '#4fc3f7' },
+  { key: 'passive', label: 'Passive', color: '#aed581' },
+  { key: 'item', label: 'Items', color: '#ffd54f' },
+  { key: 'other', label: 'Other', color: '#b0bec5' }
+]
+
+const SECTION_SIZES: SectionSize[] = [16, 32, 48]
+
+function defaultEntityFilters (): EntityFilters {
+  return { hostile: true, aquatic: true, passive: true, item: true, other: true }
+}
+
+function loadEntityFilters (): EntityFilters {
+  const base = defaultEntityFilters()
+  try {
+    const raw = sessionStorage.getItem(ENTITY_FILTERS_KEY)
+    if (!raw) return base
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    for (const key of Object.keys(base) as EntityCategory[]) {
+      if (typeof parsed[key] === 'boolean') base[key] = parsed[key]
+    }
+  } catch {
+    /* keep defaults */
+  }
+  return base
+}
+
+function loadSectionSize (): SectionSize {
+  const raw = Number(sessionStorage.getItem(SIZE3D_KEY))
+  if (raw === 16 || raw === 32 || raw === 48) return raw
+  return 32
+}
 
 type MapMode = '2d' | '3d'
 
@@ -71,6 +113,14 @@ export default function MapScreen (props: { active: boolean }) {
   const [structureFilters, setStructureFilters] = createSignal(loadStructureFilters())
   const [selectOn, setSelectOn] = createSignal(sessionStorage.getItem(SELECT_KEY) === '1')
   const [cullFaces, setCullFaces] = createSignal(sessionStorage.getItem(CULL_KEY) !== '0')
+  const [showGlass, setShowGlass] = createSignal(sessionStorage.getItem(GLASS_KEY) !== '0')
+  const [showWater, setShowWater] = createSignal(sessionStorage.getItem(WATER_KEY) !== '0')
+  const [showEntities, setShowEntities] = createSignal(sessionStorage.getItem(ENTITIES_KEY) !== '0')
+  const [entityFilters, setEntityFilters] = createSignal(loadEntityFilters())
+  const [povMode, setPovMode] = createSignal(false)
+  const [sectionSize, setSectionSize] = createSignal<SectionSize>(loadSectionSize())
+  const [show3dPanel, setShow3dPanel] = createSignal(sessionStorage.getItem(PANEL3D_KEY) === '1')
+  const [hover3d, setHover3d] = createSignal<HoverInfo3D | null>(null)
   const [unit, setUnit] = createSignal<SelectUnit>(loadUnit())
   const [selection, setSelection] = createSignal<AreaSelection | null>(null)
   const [hover, setHover] = createSignal<HoverCoords | null>(null)
@@ -88,7 +138,14 @@ export default function MapScreen (props: { active: boolean }) {
     map.setStructureFilters(structureFilters())
     map.start()
     map3d = new WorldMap3D(canvas3d, stage, () => state(), () => props.active && mode() === '3d')
+    map3d.onHoverChange(setHover3d)
     map3d.setCullFaces(cullFaces())
+    map3d.setShowGlass(showGlass())
+    map3d.setShowWater(showWater())
+    map3d.setShowEntities(showEntities())
+    map3d.setEntityFilters(entityFilters())
+    map3d.setPovMode(povMode())
+    map3d.setSectionSize(sectionSize())
     map3d.start()
     const observer = new ResizeObserver(() => {
       map?.resize()
@@ -135,6 +192,41 @@ export default function MapScreen (props: { active: boolean }) {
     map3d?.setCullFaces(cullFaces())
   })
 
+  createEffect(() => {
+    map3d?.setShowGlass(showGlass())
+  })
+
+  createEffect(() => {
+    map3d?.setShowWater(showWater())
+  })
+
+  createEffect(() => {
+    map3d?.setShowEntities(showEntities())
+  })
+
+  createEffect(() => {
+    map3d?.setEntityFilters(entityFilters())
+  })
+
+  createEffect(() => {
+    map3d?.setPovMode(povMode())
+  })
+
+  createEffect(() => {
+    map3d?.setSectionSize(sectionSize())
+  })
+
+  function toggleEntityFilter (key: EntityCategory) {
+    const next = { ...entityFilters(), [key]: !entityFilters()[key] }
+    setEntityFilters(next)
+    sessionStorage.setItem(ENTITY_FILTERS_KEY, JSON.stringify(next))
+  }
+
+  function pickSectionSize (size: SectionSize) {
+    setSectionSize(size)
+    sessionStorage.setItem(SIZE3D_KEY, String(size))
+  }
+
   function persistStructureFilters (next: Record<string, boolean>) {
     setStructureFilters(next)
     sessionStorage.setItem(STRUCTURE_FILTERS_KEY, JSON.stringify(next))
@@ -171,6 +263,8 @@ export default function MapScreen (props: { active: boolean }) {
 
   const chip = () => {
     if (mode() === '3d') {
+      const hovered = hover3d()
+      if (hovered) return `${hovered.x}, ${hovered.y}, ${hovered.z} · ${hovered.label}`
       const self = state()?.self
       if (self) return self.x.toFixed(1) + ', ' + self.y.toFixed(1) + ', ' + self.z.toFixed(1)
       return state()?.status === 'online' ? 'Waiting for spawn' : 'Bot is offline'
@@ -201,6 +295,7 @@ export default function MapScreen (props: { active: boolean }) {
     if (next === '3d') {
       map?.setSelectMode(false)
     } else {
+      setHover3d(null)
       map?.setSelectMode(selectOn())
       if (map) map.dirty = true
     }
@@ -222,8 +317,12 @@ export default function MapScreen (props: { active: boolean }) {
   }
 
   function recenter () {
-    if (mode() === '3d') map3d?.recenter()
-    else map?.recenter()
+    if (mode() === '3d') {
+      setPovMode(false)
+      map3d?.recenter()
+    } else {
+      map?.recenter()
+    }
   }
 
   return (
@@ -253,8 +352,16 @@ export default function MapScreen (props: { active: boolean }) {
           <md-filled-tonal-icon-button aria-label="Recenter on the bot" onClick={recenter}><NavIcon name="recenter" /></md-filled-tonal-icon-button>
           <Show when={mode() === '3d'}>
             <md-filled-tonal-icon-button
+              class={povMode() ? 'map-tool-on' : undefined}
+              aria-label={povMode() ? 'Exit first-person bot view' : 'Switch to first-person bot view'}
+              aria-pressed={povMode() ? 'true' : 'false'}
+              onClick={() => setPovMode(!povMode())}
+            >
+              <NavIcon name="pov" filled={povMode()} />
+            </md-filled-tonal-icon-button>
+            <md-filled-tonal-icon-button
               class={cullFaces() ? 'map-tool-on' : undefined}
-              aria-label={cullFaces() ? 'Disable face culling' : 'Enable face culling'}
+              aria-label={cullFaces() ? 'Disable cutaway culling' : 'Enable cutaway culling'}
               aria-pressed={cullFaces() ? 'true' : 'false'}
               onClick={() => {
                 const next = !cullFaces()
@@ -263,6 +370,54 @@ export default function MapScreen (props: { active: boolean }) {
               }}
             >
               <NavIcon name="cull" filled={cullFaces()} />
+            </md-filled-tonal-icon-button>
+            <md-filled-tonal-icon-button
+              class={showGlass() ? 'map-tool-on' : undefined}
+              aria-label={showGlass() ? 'Hide glass blocks' : 'Show glass blocks'}
+              aria-pressed={showGlass() ? 'true' : 'false'}
+              onClick={() => {
+                const next = !showGlass()
+                setShowGlass(next)
+                sessionStorage.setItem(GLASS_KEY, next ? '1' : '0')
+              }}
+            >
+              <NavIcon name="glass" filled={showGlass()} />
+            </md-filled-tonal-icon-button>
+            <md-filled-tonal-icon-button
+              class={showWater() ? 'map-tool-on' : undefined}
+              aria-label={showWater() ? 'Hide water' : 'Show water'}
+              aria-pressed={showWater() ? 'true' : 'false'}
+              onClick={() => {
+                const next = !showWater()
+                setShowWater(next)
+                sessionStorage.setItem(WATER_KEY, next ? '1' : '0')
+              }}
+            >
+              <NavIcon name="water" filled={showWater()} />
+            </md-filled-tonal-icon-button>
+            <md-filled-tonal-icon-button
+              class={showEntities() ? 'map-tool-on' : undefined}
+              aria-label={showEntities() ? 'Hide entities' : 'Show entities'}
+              aria-pressed={showEntities() ? 'true' : 'false'}
+              onClick={() => {
+                const next = !showEntities()
+                setShowEntities(next)
+                sessionStorage.setItem(ENTITIES_KEY, next ? '1' : '0')
+              }}
+            >
+              <NavIcon name="entities" filled={showEntities()} />
+            </md-filled-tonal-icon-button>
+            <md-filled-tonal-icon-button
+              class={show3dPanel() ? 'map-tool-on' : undefined}
+              aria-label={show3dPanel() ? 'Hide 3D options' : 'Show 3D options'}
+              aria-pressed={show3dPanel() ? 'true' : 'false'}
+              onClick={() => {
+                const next = !show3dPanel()
+                setShow3dPanel(next)
+                sessionStorage.setItem(PANEL3D_KEY, next ? '1' : '0')
+              }}
+            >
+              <NavIcon name="layers" filled={show3dPanel()} />
             </md-filled-tonal-icon-button>
           </Show>
           <Show when={mode() === '2d'}>
@@ -344,6 +499,44 @@ export default function MapScreen (props: { active: boolean }) {
             </md-filled-tonal-icon-button>
           </Show>
         </div>
+        <Show when={mode() === '3d' && show3dPanel()}>
+          <div class="map-left-panels" onPointerDown={(event) => event.stopPropagation()}>
+            <div class="map-structures">
+              <p class="map-area-label">3D Volume</p>
+              <div class="map-area-modes">
+                <For each={SECTION_SIZES}>
+                  {(size) => (
+                    <button
+                      type="button"
+                      class={sectionSize() === size ? 'map-area-mode on' : 'map-area-mode'}
+                      aria-pressed={sectionSize() === size ? 'true' : 'false'}
+                      onClick={() => pickSectionSize(size)}
+                    >
+                      {size}³
+                    </button>
+                  )}
+                </For>
+              </div>
+              <p class="map-area-label">Entities ({state()?.entities?.length || 0} nearby)</p>
+              <div class="map-structure-filters">
+                <For each={ENTITY_FILTER_DEFS}>
+                  {(filter) => (
+                    <button
+                      type="button"
+                      class={entityFilters()[filter.key] && showEntities() ? 'map-structure-chip on' : 'map-structure-chip'}
+                      aria-pressed={entityFilters()[filter.key] ? 'true' : 'false'}
+                      onClick={() => toggleEntityFilter(filter.key)}
+                    >
+                      <span class="map-structure-swatch" style={{ background: filter.color }} />
+                      {filter.label}
+                    </button>
+                  )}
+                </For>
+              </div>
+              <p class="map-area-hint">Drag to orbit · Right/Shift-drag to pan · Scroll to zoom</p>
+            </div>
+          </div>
+        </Show>
         <Show when={mode() === '2d' && (selectOn() || showStructures())}>
           <div class="map-left-panels" onPointerDown={(event) => event.stopPropagation()}>
             <Show when={selectOn()}>

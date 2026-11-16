@@ -13,6 +13,8 @@ export interface Player {
   x: number
   y: number
   z: number
+  yaw?: number
+  pitch?: number
   color: string | null
   source: string
   hidden: boolean
@@ -20,6 +22,22 @@ export interface Player {
   distance: number | null
   master?: boolean
   self?: boolean
+}
+
+export type EntityCategory = 'hostile' | 'aquatic' | 'passive' | 'item' | 'other'
+
+export interface WorldEntity {
+  id: string
+  type: string
+  name: string
+  category: EntityCategory
+  x: number
+  y: number
+  z: number
+  yaw: number
+  pitch: number
+  distance: number | null
+  nametag?: string
 }
 
 export interface ChatLine {
@@ -54,6 +72,7 @@ export interface DashState {
   chunkRadius: number | null
   self: Pose | null
   players: Player[]
+  entities?: WorldEntity[]
   settings: { master: string; prefix: string; linked: boolean; chatName: boolean }
   chat: ChatLine[]
   control: { desired: string }

@@ -15,7 +15,12 @@ const ICONS = {
   labels: 'straighten',
   structures: 'castle',
   'view-3d': 'view_in_ar',
-  cull: 'flip_to_front'
+  cull: 'flip_to_front',
+  entities: 'pets',
+  glass: 'grid_on',
+  water: 'water_drop',
+  pov: 'visibility',
+  layers: 'layers'
 } as const
 
 export type IconName = keyof typeof ICONS
