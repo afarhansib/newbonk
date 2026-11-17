@@ -1,8 +1,9 @@
 import * as THREE from 'three'
+import type { MeshData, SectionCubeLite, WorkerReply } from './map3d-worker'
 import { token } from './store'
 import type { DashState, EntityCategory, Player, Pose, WorldEntity } from './types'
 
-export type SectionSize = 16 | 32 | 48
+export type SectionSize = 16 | 32 | 48 | 64 | 96 | 128
 export type EntityFilters = Record<EntityCategory, boolean>
 export type TracerCategory = 'player' | EntityCategory
 export type TracerFilters = Record<TracerCategory, boolean>
@@ -16,17 +17,6 @@ export interface HoverInfo3D {
   face?: number
 }
 
-interface SectionCube {
-  ox: number
-  oy: number
-  oz: number
-  size: number
-  rgba: Uint8Array
-  meta: Uint8Array
-  nameIdx: Uint8Array
-  names: string[]
-}
-
 const EYE_HEIGHT = 1.62
 const BODY_HEIGHT = 1.8
 const BODY_WIDTH = 0.6
@@ -36,12 +26,8 @@ const TILE_PX = 16
 const ATLAS_W = ATLAS_TILES * TILE_PX
 
 const LAYER_EMPTY = 0
-const LAYER_OPAQUE = 1
 const LAYER_GLASS = 2
 const LAYER_WATER = 3
-const LAYER_CUTOUT = 4
-
-const TEXT_DECODER = new TextDecoder()
 
 function cssColor (name: string, fallback: string) {
   const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
@@ -171,339 +157,20 @@ function createProceduralAtlas (): THREE.DataTexture {
   return tex
 }
 
-function parseSection (buf: ArrayBuffer): SectionCube | null {
-  if (buf.byteLength < 16) return null
-  const bytes = new Uint8Array(buf)
-  const view = new DataView(buf)
-  if (buf.byteLength >= 22 && bytes[0] === 0x4e && bytes[1] === 0x42 && bytes[2] === 0x33 && bytes[3] === 0x44) {
-    const ox = view.getInt32(4, true)
-    const oy = view.getInt32(8, true)
-    const oz = view.getInt32(12, true)
-    const size = view.getInt32(16, true)
-    if (size < 1 || size > 48) return null
-    const cells = size * size * size
-    const dataEnd = 20 + cells * 6
-    if (buf.byteLength < dataEnd + 2) return null
-    const rgba = new Uint8Array(cells * 4)
-    const meta = new Uint8Array(cells)
-    const nameIdx = new Uint8Array(cells)
-    for (let i = 0; i < cells; i++) {
-      const s = 20 + i * 6
-      const d = i * 4
-      rgba[d] = bytes[s]
-      rgba[d + 1] = bytes[s + 1]
-      rgba[d + 2] = bytes[s + 2]
-      rgba[d + 3] = bytes[s + 3]
-      meta[i] = bytes[s + 4]
-      nameIdx[i] = bytes[s + 5]
-    }
-    const nameCount = view.getUint16(dataEnd, true)
-    const names: string[] = []
-    let p = dataEnd + 2
-    for (let i = 0; i < nameCount && p < bytes.length; i++) {
-      const len = bytes[p++]
-      if (p + len > bytes.length) break
-      names.push(TEXT_DECODER.decode(bytes.subarray(p, p + len)))
-      p += len
-    }
-    return { ox, oy, oz, size, rgba, meta, nameIdx, names }
-  }
-
-  const ox = view.getInt32(0, true)
-  const oy = view.getInt32(4, true)
-  const oz = view.getInt32(8, true)
-  const size = view.getInt32(12, true)
-  if (size < 1 || size > 48) return null
-  const cells = size * size * size
-  if (buf.byteLength < 16 + cells * 4) return null
-  const rgba = new Uint8Array(buf, 16, cells * 4)
-  const meta = new Uint8Array(cells)
-  const nameIdx = new Uint8Array(cells)
-  for (let i = 0; i < cells; i++) {
-    const a = rgba[i * 4 + 3]
-    if (a === 0) meta[i] = LAYER_EMPTY
-    else if (a < 255) meta[i] = LAYER_WATER
-    else meta[i] = LAYER_OPAQUE
-  }
-  return { ox, oy, oz, size, rgba, meta, nameIdx, names: [] }
-}
-
 function cellIndex (size: number, x: number, y: number, z: number) {
   return y * size * size + z * size + x
 }
 
-interface MeshBuffers {
-  positions: number[]
-  normals: number[]
-  uvs: number[]
-  colors: number[]
-  indices: number[]
-}
-
-function emptyBuffers (): MeshBuffers {
-  return { positions: [], normals: [], uvs: [], colors: [], indices: [] }
-}
-
-interface FaceDef {
-  dx: number; dy: number; dz: number
-  nx: number; ny: number; nz: number
-  shade: number
-  corners: (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) => [
-    number, number, number, number, number, number, number, number, number, number, number, number
-  ]
-  uvMode: 'top' | 'side'
-}
-
-const FACES: FaceDef[] = [
-  {
-    dx: 0, dy: 1, dz: 0, nx: 0, ny: 1, nz: 0, shade: 1.0, uvMode: 'top',
-    corners: (x0, y0, z0, x1, _y1, z1) => [
-      x0, y0 + 1, z0, x0, y0 + 1, z1, x1, y0 + 1, z1, x1, y0 + 1, z0
-    ]
-  },
-  {
-    dx: 0, dy: -1, dz: 0, nx: 0, ny: -1, nz: 0, shade: 0.56, uvMode: 'top',
-    corners: (x0, y0, z0, x1, _y1, z1) => [
-      x0, y0, z1, x0, y0, z0, x1, y0, z0, x1, y0, z1
-    ]
-  },
-  {
-    dx: 0, dy: 0, dz: -1, nx: 0, ny: 0, nz: -1, shade: 0.74, uvMode: 'side',
-    corners: (x0, y0, z0, x1, y1) => [
-      x0, y0, z0, x0, y1, z0, x1, y1, z0, x1, y0, z0
-    ]
-  },
-  {
-    dx: 0, dy: 0, dz: 1, nx: 0, ny: 0, nz: 1, shade: 0.88, uvMode: 'side',
-    corners: (x0, y0, _z0, x1, y1, z1) => [
-      x1, y0, z1, x1, y1, z1, x0, y1, z1, x0, y0, z1
-    ]
-  },
-  {
-    dx: -1, dy: 0, dz: 0, nx: -1, ny: 0, nz: 0, shade: 0.80, uvMode: 'side',
-    corners: (x0, y0, z0, _x1, y1, z1) => [
-      x0, y0, z1, x0, y1, z1, x0, y1, z0, x0, y0, z0
-    ]
-  },
-  {
-    dx: 1, dy: 0, dz: 0, nx: 1, ny: 0, nz: 0, shade: 0.92, uvMode: 'side',
-    corners: (_x0, y0, z0, x1, y1, z1) => [
-      x1, y0, z0, x1, y1, z0, x1, y1, z1, x1, y0, z1
-    ]
-  }
-]
-
-const AO_CURVE = [1.0, 0.84, 0.7, 0.56]
-
-function buildGeometry (buf: MeshBuffers): THREE.BufferGeometry | null {
-  if (!buf.positions.length) return null
+function geometryFromData (data: MeshData | null): THREE.BufferGeometry | null {
+  if (!data || !data.positions.length) return null
   const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(buf.positions, 3))
-  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(buf.normals, 3))
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(buf.uvs, 2))
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(buf.colors, 3))
-  geometry.setIndex(buf.indices)
+  geometry.setAttribute('position', new THREE.BufferAttribute(data.positions, 3))
+  geometry.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3))
+  geometry.setAttribute('uv', new THREE.BufferAttribute(data.uvs, 2))
+  geometry.setAttribute('color', new THREE.BufferAttribute(data.colors, 3))
+  geometry.setIndex(new THREE.BufferAttribute(data.indices, 1))
   geometry.computeBoundingSphere()
   return geometry
-}
-
-function buildVoxelMeshes (
-  cube: SectionCube,
-  atlas: THREE.Texture,
-  cutaway: boolean
-): { opaque: THREE.Mesh | null; glass: THREE.Mesh | null; water: THREE.Mesh | null } {
-  const { ox, oy, oz, size, rgba, meta, nameIdx, names } = cube
-  const opaqueBuf = emptyBuffers()
-  const glassBuf = emptyBuffers()
-  const waterBuf = emptyBuffers()
-
-  const inBounds = (x: number, y: number, z: number) =>
-    x >= 0 && y >= 0 && z >= 0 && x < size && y < size && z < size
-
-  const layerAt = (x: number, y: number, z: number) => {
-    if (!inBounds(x, y, z)) return -1
-    return meta[cellIndex(size, x, y, z)] & 0x07
-  }
-
-  const isOccluder = (x: number, y: number, z: number) => layerAt(x, y, z) === LAYER_OPAQUE
-
-  const cornerAo = (
-    x: number, y: number, z: number,
-    nx: number, ny: number, nz: number,
-    cx: number, cy: number, cz: number,
-    x0: number, y0: number, z0: number
-  ) => {
-    const fx = x + nx
-    const fy = y + ny
-    const fz = z + nz
-    let s1 = false
-    let s2 = false
-    let cr = false
-    if (ny !== 0) {
-      const sx = cx > x0 ? 1 : -1
-      const sz = cz > z0 ? 1 : -1
-      s1 = isOccluder(fx + sx, fy, fz)
-      s2 = isOccluder(fx, fy, fz + sz)
-      cr = isOccluder(fx + sx, fy, fz + sz)
-    } else if (nz !== 0) {
-      const sx = cx > x0 ? 1 : -1
-      const sy = cy > y0 ? 1 : -1
-      s1 = isOccluder(fx + sx, fy, fz)
-      s2 = isOccluder(fx, fy + sy, fz)
-      cr = isOccluder(fx + sx, fy + sy, fz)
-    } else {
-      const sy = cy > y0 ? 1 : -1
-      const sz = cz > z0 ? 1 : -1
-      s1 = isOccluder(fx, fy + sy, fz)
-      s2 = isOccluder(fx, fy, fz + sz)
-      cr = isOccluder(fx, fy + sy, fz + sz)
-    }
-    const occ = (s1 && s2) ? 3 : (s1 ? 1 : 0) + (s2 ? 1 : 0) + (cr ? 1 : 0)
-    return AO_CURVE[occ]
-  }
-
-  for (let y = 0; y < size; y++) {
-    for (let z = 0; z < size; z++) {
-      for (let x = 0; x < size; x++) {
-        const idx = cellIndex(size, x, y, z)
-        const m = meta[idx]
-        const layer = m & 0x07
-        if (layer === LAYER_EMPTY) continue
-        const pattern = (m >> 3) & 0x0f
-        const r = rgba[idx * 4] / 255
-        const g = rgba[idx * 4 + 1] / 255
-        const b = rgba[idx * 4 + 2] / 255
-
-        let x0 = ox + x
-        let y0 = oy + y
-        let z0 = oz + z
-        let x1 = x0 + 1
-        let y1 = y0 + 1
-        let z1 = z0 + 1
-        let target = opaqueBuf
-
-        if (layer === LAYER_GLASS) {
-          target = glassBuf
-        } else if (layer === LAYER_WATER) {
-          target = waterBuf
-          if (layerAt(x, y + 1, z) === LAYER_EMPTY) y1 -= 0.1
-        } else if (layer === LAYER_CUTOUT) {
-          const nId = nameIdx[idx]
-          const bName = nId > 0 ? (names[nId - 1] || '') : ''
-          if (bName.includes('slab')) {
-            y1 -= 0.5
-          } else if (bName.includes('bed')) {
-            y1 -= 0.45
-          } else if (bName.includes('torch') || bName.includes('lantern') || bName.includes('kelp') || bName.includes('seagrass') || bName.includes('sea_pickle')) {
-            x0 += 0.25; x1 -= 0.25
-            z0 += 0.25; z1 -= 0.25
-            y1 -= 0.15
-          } else {
-            x0 += 0.06; x1 -= 0.06
-            z0 += 0.06; z1 -= 0.06
-            y1 -= 0.08
-          }
-        }
-
-        const uMin = (pattern * TILE_PX + 0.25) / ATLAS_W
-        const uMax = (pattern * TILE_PX + TILE_PX - 0.25) / ATLAS_W
-        const vMin = 0.25 / TILE_PX
-        const vMax = (TILE_PX - 0.25) / TILE_PX
-
-        for (const face of FACES) {
-          const nx = x + face.dx
-          const ny = y + face.dy
-          const nz = z + face.dz
-          const nLayer = layerAt(nx, ny, nz)
-
-          if (nLayer === -1) {
-            if (cutaway && face.dy <= 0) continue
-          } else if (layer !== LAYER_CUTOUT) {
-            if (nLayer === layer) continue
-            if (layer !== LAYER_OPAQUE && nLayer === LAYER_OPAQUE) continue
-          }
-
-          const c = face.corners(x0, y0, z0, x1, y1, z1)
-          const ao0 = layer === LAYER_OPAQUE ? cornerAo(x, y, z, face.nx, face.ny, face.nz, c[0], c[1], c[2], x0, y0, z0) : 1
-          const ao1 = layer === LAYER_OPAQUE ? cornerAo(x, y, z, face.nx, face.ny, face.nz, c[3], c[4], c[5], x0, y0, z0) : 1
-          const ao2 = layer === LAYER_OPAQUE ? cornerAo(x, y, z, face.nx, face.ny, face.nz, c[6], c[7], c[8], x0, y0, z0) : 1
-          const ao3 = layer === LAYER_OPAQUE ? cornerAo(x, y, z, face.nx, face.ny, face.nz, c[9], c[10], c[11], x0, y0, z0) : 1
-          const aos = [ao0, ao1, ao2, ao3]
-
-          const base = target.positions.length / 3
-          target.positions.push(
-            c[0], c[1], c[2],
-            c[3], c[4], c[5],
-            c[6], c[7], c[8],
-            c[9], c[10], c[11]
-          )
-          for (let k = 0; k < 4; k++) {
-            const mult = face.shade * aos[k]
-            target.normals.push(face.nx, face.ny, face.nz)
-            target.colors.push(r * mult, g * mult, b * mult)
-          }
-          if (face.uvMode === 'top') {
-            target.uvs.push(uMin, vMax, uMin, vMin, uMax, vMin, uMax, vMax)
-          } else {
-            target.uvs.push(uMin, vMin, uMin, vMax, uMax, vMax, uMax, vMin)
-          }
-
-          if (ao0 + ao2 > ao1 + ao3) {
-            target.indices.push(base, base + 1, base + 2, base, base + 2, base + 3)
-          } else {
-            target.indices.push(base + 1, base + 2, base + 3, base + 1, base + 3, base)
-          }
-        }
-      }
-    }
-  }
-
-  const opaqueGeo = buildGeometry(opaqueBuf)
-  const glassGeo = buildGeometry(glassBuf)
-  const waterGeo = buildGeometry(waterBuf)
-
-  const opaque = opaqueGeo
-    ? new THREE.Mesh(
-        opaqueGeo,
-        new THREE.MeshLambertMaterial({
-          map: atlas,
-          vertexColors: true,
-          side: cutaway ? THREE.FrontSide : THREE.DoubleSide
-        })
-      )
-    : null
-
-  const glass = glassGeo
-    ? new THREE.Mesh(
-        glassGeo,
-        new THREE.MeshLambertMaterial({
-          map: atlas,
-          vertexColors: true,
-          transparent: true,
-          opacity: 0.85,
-          depthWrite: false,
-          side: THREE.DoubleSide
-        })
-      )
-    : null
-  if (glass) glass.renderOrder = 2
-
-  const water = waterGeo
-    ? new THREE.Mesh(
-        waterGeo,
-        new THREE.MeshLambertMaterial({
-          map: atlas,
-          vertexColors: true,
-          transparent: true,
-          opacity: 0.72,
-          depthWrite: false,
-          side: THREE.DoubleSide
-        })
-      )
-    : null
-  if (water) water.renderOrder = 1
-
-  return { opaque, glass, water }
 }
 
 function lookDirection (yawDeg: number, pitchDeg: number) {
@@ -518,7 +185,7 @@ function lookDirection (yawDeg: number, pitchDeg: number) {
 }
 
 function raycastVoxel (
-  cube: SectionCube,
+  cube: SectionCubeLite,
   ox: number, oy: number, oz: number,
   dx: number, dy: number, dz: number,
   maxDist: number,
@@ -570,6 +237,7 @@ export class WorldMap3D {
   private scene = new THREE.Scene()
   private camera: THREE.PerspectiveCamera
   private atlas: THREE.DataTexture
+  private worker: Worker
   private opaqueMesh: THREE.Mesh | null = null
   private glassMesh: THREE.Mesh | null = null
   private waterMesh: THREE.Mesh | null = null
@@ -577,7 +245,7 @@ export class WorldMap3D {
   private entityGroup = new THREE.Group()
   private pathGroup = new THREE.Group()
   private hitMeshes: THREE.Object3D[] = []
-  private spriteTextures: THREE.CanvasTexture[] = []
+  private labelCache = new Map<string, { tex: THREE.CanvasTexture; mat: THREE.SpriteMaterial; sx: number; sy: number }>()
   private unitBox = new THREE.BoxGeometry(1, 1, 1)
   private sphereGeo = new THREE.SphereGeometry(0.14, 10, 10)
   private matCache = new Map<string, THREE.Material>()
@@ -587,7 +255,7 @@ export class WorldMap3D {
   private gazeLine: THREE.Line
   private tracerMat = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.78, depthTest: false })
   private raycaster = new THREE.Raycaster()
-  private cube: SectionCube | null = null
+  private cube: SectionCubeLite | null = null
   private frameId = 0
   private dirty = true
   private cullFaces = true
@@ -603,6 +271,10 @@ export class WorldMap3D {
   private placeTimer = 0
   private revTimer = 0
   private sectionRequest = 0
+  private activeFullRequest = 0
+  private activePreviewRequest = 0
+  private hasFullSection = false
+  private pendingRequests = new Map<number, { isPreview: boolean; rebuildOnly: boolean }>()
   private sectionRetryAt = 0
   private pendingX = 0
   private pendingY = 0
@@ -616,6 +288,8 @@ export class WorldMap3D {
   private multiGesture: { dist: number; scale: number; midX: number; midY: number } | null = null
   private hoverCb: ((info: HoverInfo3D | null) => void) | null = null
   private clickCb: ((info: HoverInfo3D) => void) | null = null
+  private loadingCb: ((loading: boolean) => void) | null = null
+  private isLoading = false
   private currentHover: HoverInfo3D | null = null
   private markerSig = ''
 
@@ -632,8 +306,13 @@ export class WorldMap3D {
       powerPreference: 'high-performance'
     })
     this.renderer.setClearColor(new THREE.Color(cssColor('--md-sys-color-surface-container-low', '#181d19')))
-    this.camera = new THREE.PerspectiveCamera(55, 1, 0.1, 500)
+    this.camera = new THREE.PerspectiveCamera(55, 1, 0.1, 700)
     this.atlas = createProceduralAtlas()
+
+    this.worker = new Worker(new URL('./map3d-worker.ts', import.meta.url), { type: 'module' })
+    this.worker.onmessage = (event: MessageEvent<WorkerReply>) => {
+      this.handleWorkerReply(event.data)
+    }
 
     const sun = new THREE.DirectionalLight(0xffffff, 0.9)
     sun.position.set(0.45, 1, 0.25)
@@ -682,6 +361,7 @@ export class WorldMap3D {
     cancelAnimationFrame(this.frameId)
     clearTimeout(this.placeTimer)
     clearTimeout(this.revTimer)
+    this.worker.terminate()
     this.stage.removeEventListener('pointerdown', this.onDown)
     this.stage.removeEventListener('pointermove', this.onMove)
     this.stage.removeEventListener('pointerup', this.onUp)
@@ -691,6 +371,11 @@ export class WorldMap3D {
     this.stage.removeEventListener('wheel', this.onWheel)
     this.disposeTerrain()
     this.clearMarkers()
+    for (const entry of this.labelCache.values()) {
+      entry.tex.dispose()
+      entry.mat.dispose()
+    }
+    this.labelCache.clear()
     for (const mat of this.matCache.values()) mat.dispose()
     this.matCache.clear()
     this.hoverOutline.geometry.dispose()
@@ -728,6 +413,10 @@ export class WorldMap3D {
     this.clickCb = cb
   }
 
+  onLoadingChange (cb: (loading: boolean) => void) {
+    this.loadingCb = cb
+  }
+
   zoomIn () { this.setDistance(this.distance / 1.25) }
   zoomOut () { this.setDistance(this.distance * 1.25) }
 
@@ -747,7 +436,13 @@ export class WorldMap3D {
   setCullFaces (enabled: boolean) {
     if (this.cullFaces === enabled) return
     this.cullFaces = enabled
-    this.rebuildTerrain()
+    if (this.cube) {
+      const id = ++this.sectionRequest
+      this.activeFullRequest = id
+      this.pendingRequests.set(id, { isPreview: false, rebuildOnly: true })
+      this.setLoading(true)
+      this.worker.postMessage({ id, rebuildOnly: true, cutaway: this.cullFaces })
+    }
     this.dirty = true
   }
 
@@ -793,8 +488,15 @@ export class WorldMap3D {
   setSectionSize (size: SectionSize) {
     if (this.sectionSize === size) return
     this.sectionSize = size
+    this.hasFullSection = false
     this.sectionPlaceKey = ''
     this.dirty = true
+  }
+
+  private setLoading (next: boolean) {
+    if (this.isLoading === next) return
+    this.isLoading = next
+    this.loadingCb?.(next)
   }
 
   private basicMat (color: number | string, opacity = 1): THREE.MeshBasicMaterial {
@@ -820,7 +522,7 @@ export class WorldMap3D {
   }
 
   private setDistance (next: number) {
-    this.distance = Math.min(120, Math.max(4, next))
+    this.distance = Math.min(220, Math.max(4, next))
     this.dirty = true
   }
 
@@ -1048,22 +750,76 @@ export class WorldMap3D {
     this.waterMesh = null
   }
 
-  private rebuildTerrain () {
+  private handleWorkerReply (reply: WorkerReply) {
+    const reqMeta = this.pendingRequests.get(reply.id)
+    this.pendingRequests.delete(reply.id)
+    if (!reqMeta) return
+
+    const valid = reqMeta.isPreview
+      ? (!this.hasFullSection && reply.id === this.activePreviewRequest)
+      : (reply.id === this.activeFullRequest)
+    if (!valid) return
+    if (!reqMeta.isPreview) this.setLoading(false)
+    if (!reply.ok) {
+      this.sectionRetryAt = Date.now() + 2000
+      return
+    }
+
+    if (reply.cube) this.cube = reply.cube
+    if (!reqMeta.isPreview) this.hasFullSection = true
+
     this.disposeTerrain()
-    if (!this.cube) return
-    const { opaque, glass, water } = buildVoxelMeshes(this.cube, this.atlas, this.cullFaces)
-    this.opaqueMesh = opaque
-    this.glassMesh = glass
-    this.waterMesh = water
-    if (opaque) this.scene.add(opaque)
-    if (glass) {
-      glass.visible = this.showGlass
-      this.scene.add(glass)
+
+    const opaqueGeo = geometryFromData(reply.opaque)
+    if (opaqueGeo) {
+      this.opaqueMesh = new THREE.Mesh(
+        opaqueGeo,
+        new THREE.MeshLambertMaterial({
+          map: this.atlas,
+          vertexColors: true,
+          side: this.cullFaces ? THREE.FrontSide : THREE.DoubleSide
+        })
+      )
+      this.scene.add(this.opaqueMesh)
     }
-    if (water) {
-      water.visible = this.showWater
-      this.scene.add(water)
+
+    const glassGeo = geometryFromData(reply.glass)
+    if (glassGeo) {
+      this.glassMesh = new THREE.Mesh(
+        glassGeo,
+        new THREE.MeshLambertMaterial({
+          map: this.atlas,
+          vertexColors: true,
+          transparent: true,
+          opacity: 0.85,
+          depthWrite: false,
+          side: THREE.DoubleSide
+        })
+      )
+      this.glassMesh.renderOrder = 2
+      this.glassMesh.visible = this.showGlass
+      this.scene.add(this.glassMesh)
     }
+
+    const waterGeo = geometryFromData(reply.water)
+    if (waterGeo) {
+      this.waterMesh = new THREE.Mesh(
+        waterGeo,
+        new THREE.MeshLambertMaterial({
+          map: this.atlas,
+          vertexColors: true,
+          transparent: true,
+          opacity: 0.72,
+          depthWrite: false,
+          side: THREE.DoubleSide
+        })
+      )
+      this.waterMesh.renderOrder = 1
+      this.waterMesh.visible = this.showWater
+      this.scene.add(this.waterMesh)
+    }
+
+    this.dirty = true
   }
 
   private scheduleSection (state: DashState | null) {
@@ -1090,9 +846,15 @@ export class WorldMap3D {
       clearTimeout(this.placeTimer)
       clearTimeout(this.revTimer)
       this.revTimer = 0
+      if (!this.cube && size > 16) {
+        this.placeTimer = 0
+        void this.requestSection(bx, by, bz, 16, true)
+        void this.requestSection(bx, by, bz, size, false)
+        return
+      }
       this.placeTimer = window.setTimeout(() => {
         this.placeTimer = 0
-        void this.requestSection(this.pendingX, this.pendingY, this.pendingZ, size)
+        void this.requestSection(this.pendingX, this.pendingY, this.pendingZ, size, false)
       }, 80)
       return
     }
@@ -1101,13 +863,19 @@ export class WorldMap3D {
       this.revTimer = window.setTimeout(() => {
         this.revTimer = 0
         this.sectionRev = this.live()?.terrainRev || rev
-        void this.requestSection(this.pendingX, this.pendingY, this.pendingZ, size)
+        void this.requestSection(this.pendingX, this.pendingY, this.pendingZ, size, false)
       }, 1000)
     }
   }
 
-  private async requestSection (x: number, y: number, z: number, size: SectionSize) {
+  private async requestSection (x: number, y: number, z: number, size: SectionSize, isPreview: boolean) {
     const id = ++this.sectionRequest
+    if (isPreview) this.activePreviewRequest = id
+    else {
+      this.activeFullRequest = id
+      this.setLoading(true)
+    }
+
     const params = new URLSearchParams({
       x: String(x),
       y: String(y),
@@ -1117,26 +885,29 @@ export class WorldMap3D {
     const value = token()
     if (value) params.set('token', value)
     const res = await fetch('/api/section?' + params).catch(() => null)
-    if (id !== this.sectionRequest) return
+    const stale = isPreview
+      ? (this.hasFullSection || id !== this.activePreviewRequest)
+      : (id !== this.activeFullRequest)
+    if (stale) return
     if (!res || !res.ok) {
+      if (!isPreview) this.setLoading(false)
       this.sectionRetryAt = Date.now() + 2000
       return
     }
     const type = res.headers.get('content-type') || ''
     if (!type.includes('octet-stream')) {
+      if (!isPreview) this.setLoading(false)
       this.sectionRetryAt = Date.now() + 2000
       return
     }
     const buf = await res.arrayBuffer()
-    if (id !== this.sectionRequest) return
-    const cube = parseSection(buf)
-    if (!cube) {
-      this.sectionRetryAt = Date.now() + 2000
-      return
-    }
-    this.cube = cube
-    this.rebuildTerrain()
-    this.dirty = true
+    const stillStale = isPreview
+      ? (this.hasFullSection || id !== this.activePreviewRequest)
+      : (id !== this.activeFullRequest)
+    if (stillStale) return
+
+    this.pendingRequests.set(id, { isPreview, rebuildOnly: false })
+    this.worker.postMessage({ id, buf, rebuildOnly: false, cutaway: this.cullFaces }, [buf])
   }
 
   private clearMarkers () {
@@ -1147,37 +918,50 @@ export class WorldMap3D {
     }
     this.pathGroup.clear()
     this.hitMeshes.length = 0
-    for (const tex of this.spriteTextures) tex.dispose()
-    this.spriteTextures.length = 0
   }
 
   private addLabelSprite (parent: THREE.Object3D, text: string, y: number, color = '#ffffff') {
-    const canvas = document.createElement('canvas')
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
-    ctx.font = 'bold 24px Roboto, system-ui, sans-serif'
-    const padX = 14
-    const width = Math.min(360, Math.max(64, Math.ceil(ctx.measureText(text).width) + padX * 2))
-    const height = 38
-    canvas.width = width
-    canvas.height = height
-    ctx.fillStyle = 'rgba(16, 21, 16, 0.72)'
-    ctx.beginPath()
-    ctx.roundRect(0, 0, width, height, 10)
-    ctx.fill()
-    ctx.font = 'bold 22px Roboto, system-ui, sans-serif'
-    ctx.fillStyle = color
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText(text, width / 2, height / 2 + 1, width - 16)
+    const key = `${color}:${text}`
+    let entry = this.labelCache.get(key)
+    if (!entry) {
+      const canvas = document.createElement('canvas')
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return
+      ctx.font = 'bold 24px Roboto, system-ui, sans-serif'
+      const padX = 14
+      const width = Math.min(360, Math.max(64, Math.ceil(ctx.measureText(text).width) + padX * 2))
+      const height = 38
+      canvas.width = width
+      canvas.height = height
+      ctx.fillStyle = 'rgba(16, 21, 16, 0.72)'
+      ctx.beginPath()
+      ctx.roundRect(0, 0, width, height, 10)
+      ctx.fill()
+      ctx.font = 'bold 22px Roboto, system-ui, sans-serif'
+      ctx.fillStyle = color
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(text, width / 2, height / 2 + 1, width - 16)
 
-    const tex = new THREE.CanvasTexture(canvas)
-    tex.minFilter = THREE.LinearFilter
-    this.spriteTextures.push(tex)
-    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false })
-    const sprite = new THREE.Sprite(mat)
+      const tex = new THREE.CanvasTexture(canvas)
+      tex.minFilter = THREE.LinearFilter
+      const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false })
+      if (this.labelCache.size >= 400) {
+        const oldestKey = this.labelCache.keys().next().value
+        if (oldestKey !== undefined) {
+          const old = this.labelCache.get(oldestKey)
+          old?.tex.dispose()
+          old?.mat.dispose()
+          this.labelCache.delete(oldestKey)
+        }
+      }
+      entry = { tex, mat, sx: width / 100, sy: height / 100 }
+      this.labelCache.set(key, entry)
+    }
+
+    const sprite = new THREE.Sprite(entry.mat)
     sprite.position.set(0, y, 0)
-    sprite.scale.set(width / 100, height / 100, 1)
+    sprite.scale.set(entry.sx, entry.sy, 1)
     sprite.renderOrder = 5
     parent.add(sprite)
   }
@@ -1202,7 +986,6 @@ export class WorldMap3D {
       return m
     }
 
-    // Legs, torso, arms
     addPart(0.24, 0.7, 0.24, -0.13, 0.35, 0, limbMat)
     addPart(0.24, 0.7, 0.24, 0.13, 0.35, 0, limbMat)
     addPart(BODY_WIDTH * 0.85, 0.72, 0.28, 0, 1.06, 0, bodyMat)

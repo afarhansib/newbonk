@@ -69,7 +69,7 @@ const TRACER_FILTER_DEFS: Array<{ key: TracerCategory; label: string; color: str
   { key: 'other', label: 'Other', color: '#b0bec5' }
 ]
 
-const SECTION_SIZES: SectionSize[] = [16, 32, 48]
+const SECTION_SIZES: SectionSize[] = [16, 32, 48, 64, 96, 128]
 
 function defaultEntityFilters (): EntityFilters {
   return { hostile: true, aquatic: true, passive: true, item: true, other: true }
@@ -111,7 +111,7 @@ function loadEntityFilters (): EntityFilters {
 
 function loadSectionSize (): SectionSize {
   const raw = Number(sessionStorage.getItem(SIZE3D_KEY))
-  if (raw === 16 || raw === 32 || raw === 48) return raw
+  if (raw === 16 || raw === 32 || raw === 48 || raw === 64 || raw === 96 || raw === 128) return raw
   return 32
 }
 
@@ -173,6 +173,7 @@ export default function MapScreen (props: { active: boolean }) {
   const [handStatus, setHandStatus] = createSignal('')
   const [handError, setHandError] = createSignal('')
   const [hover3d, setHover3d] = createSignal<HoverInfo3D | null>(null)
+  const [loading3d, setLoading3d] = createSignal(false)
   const [toolTip, setToolTip] = createSignal<{ text: string; top: number } | null>(null)
   const [unit, setUnit] = createSignal<SelectUnit>(loadUnit())
   const [selection, setSelection] = createSignal<AreaSelection | null>(null)
@@ -297,6 +298,7 @@ export default function MapScreen (props: { active: boolean }) {
     map.start()
     map3d = new WorldMap3D(canvas3d, stage, () => state(), () => props.active && mode() === '3d')
     map3d.onHoverChange(setHover3d)
+    map3d.onLoadingChange(setLoading3d)
     map3d.onBlockClick(handle3dClick)
     map3d.setCullFaces(cullFaces())
     map3d.setShowGlass(showGlass())
@@ -446,7 +448,7 @@ export default function MapScreen (props: { active: boolean }) {
       const hovered = hover3d()
       if (hovered) return `${hovered.x}, ${hovered.y}, ${hovered.z} · ${hovered.label}`
       const self = state()?.self
-      if (self) return self.x.toFixed(1) + ', ' + self.y.toFixed(1) + ', ' + self.z.toFixed(1)
+      if (self) return self.x.toFixed(1) + ', ' + self.y.toFixed(1) + ', ' + self.z.toFixed(1) + (loading3d() ? ' · loading…' : '')
       return state()?.status === 'online' ? 'Waiting for spawn' : 'Bot is offline'
     }
     const cursor = hover()
