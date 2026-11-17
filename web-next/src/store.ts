@@ -64,8 +64,8 @@ export async function unlock (next = token()) {
   }
 }
 
-export function postJson (path: string, body: unknown) {
-  return api(token(), path, { method: 'POST', body: JSON.stringify(body) })
+export function postJson<T = Record<string, unknown>> (path: string, body: unknown) {
+  return api<T>(token(), path, { method: 'POST', body: JSON.stringify(body) })
 }
 
 export function olderChat (before: number) {

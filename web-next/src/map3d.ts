@@ -4,6 +4,8 @@ import type { DashState, EntityCategory, Player, Pose, WorldEntity } from './typ
 
 export type SectionSize = 16 | 32 | 48
 export type EntityFilters = Record<EntityCategory, boolean>
+export type TracerCategory = 'player' | EntityCategory
+export type TracerFilters = Record<TracerCategory, boolean>
 
 export interface HoverInfo3D {
   x: number
@@ -11,6 +13,7 @@ export interface HoverInfo3D {
   z: number
   label: string
   kind: 'block' | 'entity'
+  face?: number
 }
 
 interface SectionCube {
@@ -572,6 +575,7 @@ export class WorldMap3D {
   private waterMesh: THREE.Mesh | null = null
   private markers = new THREE.Group()
   private entityGroup = new THREE.Group()
+  private pathGroup = new THREE.Group()
   private hitMeshes: THREE.Object3D[] = []
   private spriteTextures: THREE.CanvasTexture[] = []
   private unitBox = new THREE.BoxGeometry(1, 1, 1)
@@ -579,7 +583,9 @@ export class WorldMap3D {
   private matCache = new Map<string, THREE.Material>()
   private hoverOutline: THREE.LineSegments
   private gazeOutline: THREE.LineSegments
+  private mineOutline: THREE.LineSegments
   private gazeLine: THREE.Line
+  private tracerMat = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.78, depthTest: false })
   private raycaster = new THREE.Raycaster()
   private cube: SectionCube | null = null
   private frameId = 0
@@ -589,6 +595,7 @@ export class WorldMap3D {
   private showWater = true
   private showEntities = true
   private entityFilters: EntityFilters = { hostile: true, aquatic: true, passive: true, item: true, other: true }
+  private tracerFilters: TracerFilters = { player: false, hostile: false, aquatic: false, passive: false, item: false, other: false }
   private povMode = false
   private sectionSize: SectionSize = 32
   private sectionPlaceKey = ''
@@ -608,6 +615,7 @@ export class WorldMap3D {
   private pointers = new Map<number, { x: number; y: number; startX: number; startY: number; button: number; shift: boolean }>()
   private multiGesture: { dist: number; scale: number; midX: number; midY: number } | null = null
   private hoverCb: ((info: HoverInfo3D | null) => void) | null = null
+  private clickCb: ((info: HoverInfo3D) => void) | null = null
   private currentHover: HoverInfo3D | null = null
   private markerSig = ''
 
@@ -633,6 +641,7 @@ export class WorldMap3D {
     this.scene.add(new THREE.AmbientLight(0xffffff, 0.65))
     this.scene.add(this.markers)
     this.scene.add(this.entityGroup)
+    this.scene.add(this.pathGroup)
 
     const edges = new THREE.EdgesGeometry(this.unitBox)
     this.hoverOutline = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0xffffff, depthTest: true }))
@@ -642,6 +651,10 @@ export class WorldMap3D {
     this.gazeOutline = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0xffe082, transparent: true, opacity: 0.75 }))
     this.gazeOutline.visible = false
     this.scene.add(this.gazeOutline)
+
+    this.mineOutline = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0xff6e6e, transparent: true, opacity: 0.9 }))
+    this.mineOutline.visible = false
+    this.scene.add(this.mineOutline)
 
     const lineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, 1)])
     this.gazeLine = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: 0xa4f4c1, transparent: true, opacity: 0.6 }))
@@ -683,8 +696,10 @@ export class WorldMap3D {
     this.hoverOutline.geometry.dispose()
     ;(this.hoverOutline.material as THREE.Material).dispose()
     ;(this.gazeOutline.material as THREE.Material).dispose()
+    ;(this.mineOutline.material as THREE.Material).dispose()
     this.gazeLine.geometry.dispose()
     ;(this.gazeLine.material as THREE.Material).dispose()
+    this.tracerMat.dispose()
     this.unitBox.dispose()
     this.sphereGeo.dispose()
     this.atlas.dispose()
@@ -707,6 +722,10 @@ export class WorldMap3D {
 
   onHoverChange (cb: (info: HoverInfo3D | null) => void) {
     this.hoverCb = cb
+  }
+
+  onBlockClick (cb: (info: HoverInfo3D) => void) {
+    this.clickCb = cb
   }
 
   zoomIn () { this.setDistance(this.distance / 1.25) }
@@ -754,6 +773,12 @@ export class WorldMap3D {
 
   setEntityFilters (filters: EntityFilters) {
     this.entityFilters = { ...filters }
+    this.markerSig = ''
+    this.dirty = true
+  }
+
+  setTracerFilters (filters: TracerFilters) {
+    this.tracerFilters = { ...filters }
     this.markerSig = ''
     this.dirty = true
   }
@@ -900,8 +925,9 @@ export class WorldMap3D {
     const info = this.pointers.get(event.pointerId)
     this.pointers.delete(event.pointerId)
     if (this.pointers.size < 2) this.multiGesture = null
-    if (info && Math.hypot(event.clientX - info.startX, event.clientY - info.startY) < 6) {
-      this.updateHover(event.clientX, event.clientY)
+    if (info && info.button === 0 && Math.hypot(event.clientX - info.startX, event.clientY - info.startY) < 6) {
+      const hit = this.updateHover(event.clientX, event.clientY)
+      if (hit) this.clickCb?.(hit)
     }
   }
 
@@ -934,10 +960,10 @@ export class WorldMap3D {
     this.hoverCb?.(info)
   }
 
-  private updateHover (clientX: number, clientY: number) {
-    if (!this.active()) return
+  private updateHover (clientX: number, clientY: number): HoverInfo3D | null {
+    if (!this.active()) return null
     const rect = this.stage.getBoundingClientRect()
-    if (!rect.width || !rect.height) return
+    if (!rect.width || !rect.height) return null
     const ndc = new THREE.Vector2(
       ((clientX - rect.left) / rect.width) * 2 - 1,
       -((clientY - rect.top) / rect.height) * 2 + 1
@@ -950,18 +976,18 @@ export class WorldMap3D {
     if (this.waterMesh && this.showWater) targets.push(this.waterMesh)
     if (!targets.length) {
       this.setHover(null)
-      return
+      return null
     }
     const hits = this.raycaster.intersectObjects(targets, false)
     if (!hits.length) {
       this.setHover(null)
-      return
+      return null
     }
     for (const hit of hits) {
       const entityData = hit.object.userData?.entityHover as HoverInfo3D | undefined
       if (entityData) {
         this.setHover(entityData)
-        return
+        return entityData
       }
       if (!this.cube || !hit.face) continue
       const p = hit.point
@@ -978,10 +1004,19 @@ export class WorldMap3D {
       if (layer === LAYER_EMPTY) continue
       const nId = this.cube.nameIdx[idx]
       const label = nId > 0 ? (this.cube.names[nId - 1] || 'block') : 'block'
-      this.setHover({ x: bx, y: by, z: bz, label, kind: 'block' })
-      return
+      let face = 1
+      if (n.y < -0.5) face = 0
+      else if (n.y > 0.5) face = 1
+      else if (n.z < -0.5) face = 2
+      else if (n.z > 0.5) face = 3
+      else if (n.x < -0.5) face = 4
+      else if (n.x > 0.5) face = 5
+      const info: HoverInfo3D = { x: bx, y: by, z: bz, label, kind: 'block', face }
+      this.setHover(info)
+      return info
     }
     this.setHover(null)
+    return null
   }
 
   private draw () {
@@ -1107,6 +1142,10 @@ export class WorldMap3D {
   private clearMarkers () {
     this.markers.clear()
     this.entityGroup.clear()
+    for (const child of this.pathGroup.children) {
+      if (child instanceof THREE.Line || child instanceof THREE.LineSegments) child.geometry.dispose()
+    }
+    this.pathGroup.clear()
     this.hitMeshes.length = 0
     for (const tex of this.spriteTextures) tex.dispose()
     this.spriteTextures.length = 0
@@ -1272,25 +1311,48 @@ export class WorldMap3D {
   }
 
   private updateMarkers (state: DashState | null) {
+    const anyEntTracer =
+      this.tracerFilters.hostile ||
+      this.tracerFilters.aquatic ||
+      this.tracerFilters.passive ||
+      this.tracerFilters.item ||
+      this.tracerFilters.other
+    const tracerSig = Object.entries(this.tracerFilters)
+      .filter(([, enabled]) => enabled)
+      .map(([k]) => k)
+      .join(',')
     const playersSig = (state?.players || [])
       .filter((p) => !p.self && p.hasPosition)
       .map((p) => `${p.id}:${p.x.toFixed(2)},${p.y.toFixed(2)},${p.z.toFixed(2)},${(p.yaw || 0).toFixed(0)}`)
       .join('|')
-    const entitiesSig = this.showEntities
+    const entitiesSig = (this.showEntities || anyEntTracer)
       ? (state?.entities || [])
-          .filter((e) => this.entityFilters[e.category])
+          .filter((e) => (this.showEntities && this.entityFilters[e.category]) || this.tracerFilters[e.category])
           .map((e) => `${e.id}:${e.x.toFixed(1)},${e.y.toFixed(1)},${e.z.toFixed(1)}`)
           .join('|')
       : 'off'
     const selfSig = state?.self
       ? `${state.self.x.toFixed(2)},${state.self.y.toFixed(2)},${state.self.z.toFixed(2)},${state.self.yaw.toFixed(1)},${state.self.pitch.toFixed(1)},${this.povMode ? 1 : 0}`
       : 'none'
-    const nextSig = `${selfSig}#${playersSig}#${entitiesSig}`
+    const pathSig = (state?.botAction?.path || []).map((p) => `${p.x},${p.y},${p.z}`).join(';')
+    const home = state?.settings?.home
+    const homeSig = home ? `${home.x},${home.y},${home.z}` : 'none'
+    const mine = state?.botAction?.mining
+    const mineSig = mine ? `${mine.x},${mine.y},${mine.z}` : 'none'
+    const nextSig = `${selfSig}#${playersSig}#${entitiesSig}#${pathSig}#${homeSig}#${mineSig}#${tracerSig}`
     if (nextSig === this.markerSig) return
     this.markerSig = nextSig
 
     this.clearMarkers()
     if (!state) return
+
+    if (mine) {
+      this.mineOutline.position.set(mine.x + 0.5, mine.y + 0.5, mine.z + 0.5)
+      this.mineOutline.scale.setScalar(1.012)
+      this.mineOutline.visible = true
+    } else {
+      this.mineOutline.visible = false
+    }
 
     const primary = cssColor('--md-sys-color-primary', '#89d7a6')
     for (const player of state.players || []) {
@@ -1311,6 +1373,64 @@ export class WorldMap3D {
         const showLabel = labeled < 18 && (ent.distance == null || ent.distance <= 24)
         if (showLabel) labeled++
         this.entityGroup.add(this.buildEntityModel(ent, showLabel))
+      }
+    }
+
+    const path = state.botAction?.path || []
+    if (path.length && state.self) {
+      const pts: THREE.Vector3[] = [new THREE.Vector3(state.self.x, state.self.y - 1.4, state.self.z)]
+      const nodeMat = this.basicMat(0x4fc3f7)
+      for (const wp of path) {
+        const pt = new THREE.Vector3(wp.x + 0.5, wp.y + 0.2, wp.z + 0.5)
+        pts.push(pt)
+        const dot = new THREE.Mesh(this.sphereGeo, nodeMat)
+        dot.position.copy(pt)
+        dot.scale.setScalar(0.55)
+        this.pathGroup.add(dot)
+      }
+      const lineGeo = new THREE.BufferGeometry().setFromPoints(pts)
+      const lineMat = this.basicMat(0xa4f4c1)
+      this.pathGroup.add(new THREE.Line(lineGeo, lineMat))
+    }
+
+    if (home && home.dimension === (state.dimension || 'overworld')) {
+      const beam = new THREE.Mesh(this.unitBox, this.basicMat(0xffd54f, 0.45))
+      beam.scale.set(0.18, 4.5, 0.18)
+      beam.position.set(home.x + 0.5, home.y + 2.25, home.z + 0.5)
+      this.pathGroup.add(beam)
+      this.addLabelSprite(beam, 'Home', 0.6, '#ffd54f')
+    }
+
+    if (state.self && (this.tracerFilters.player || anyEntTracer)) {
+      const ox = state.self.x
+      const oy = state.self.y - 0.35
+      const oz = state.self.z
+      const tPos: number[] = []
+      const tCol: number[] = []
+      const pushSeg = (tx: number, ty: number, tz: number, hexOrCss: number | string) => {
+        const c = new THREE.Color(hexOrCss)
+        tPos.push(ox, oy, oz, tx, ty, tz)
+        tCol.push(c.r, c.g, c.b, c.r, c.g, c.b)
+      }
+      if (this.tracerFilters.player) {
+        for (const player of state.players || []) {
+          if (player.self || !player.hasPosition) continue
+          pushSeg(player.x, player.y - 0.5, player.z, player.color || '#89d7a6')
+        }
+      }
+      if (anyEntTracer) {
+        for (const ent of state.entities || []) {
+          if (!this.tracerFilters[ent.category]) continue
+          pushSeg(ent.x, ent.y + (ent.category === 'item' ? 0.25 : 0.7), ent.z, entityPalette(ent))
+        }
+      }
+      if (tPos.length > 0) {
+        const geo = new THREE.BufferGeometry()
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(tPos, 3))
+        geo.setAttribute('color', new THREE.Float32BufferAttribute(tCol, 3))
+        const tracers = new THREE.LineSegments(geo, this.tracerMat)
+        tracers.renderOrder = 4
+        this.pathGroup.add(tracers)
       }
     }
   }

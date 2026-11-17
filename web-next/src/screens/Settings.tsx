@@ -46,6 +46,15 @@ export default function SettingsScreen () {
     }
   }
 
+  async function patchBehavior (key: 'quietCommands' | 'antiAfk' | 'autoWalkHome' | 'autoSleep', value: boolean) {
+    setError('')
+    try {
+      await postJson('/api/settings', { action: 'patch', [key]: value })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'The setting did not save')
+    }
+  }
+
   return (
     <div class="settings-screen">
       <md-filled-card class="card">
@@ -62,6 +71,66 @@ export default function SettingsScreen () {
         </form>
         {error() && <p class="error">{error()}</p>}
         <p class="empty">A typed gamertag still matches servers that show it. When chat uses a nickname or badge, the bot learns that from the player's name tag.</p>
+      </md-filled-card>
+
+      <md-filled-card class="card">
+        <CardTitle title="Bot Behavior" />
+        <label class="setting-toggle">
+          <span>
+            <strong>Quiet command replies</strong>
+            <span class="muted">Show master command replies only on the dashboard instead of public server chat.</span>
+          </span>
+          <md-switch
+            selected={Boolean(state()?.settings?.quietCommands)}
+            aria-label="Quiet command replies"
+            onChange={(event) => {
+              const target = event.currentTarget as HTMLElement & { selected: boolean }
+              void patchBehavior('quietCommands', Boolean(target.selected))
+            }}
+          />
+        </label>
+        <label class="setting-toggle">
+          <span>
+            <strong>Anti-AFK idle sway</strong>
+            <span class="muted">Subtle yaw nudge, crouch, and arm swing when idle to avoid the 30m idle kick.</span>
+          </span>
+          <md-switch
+            selected={state()?.settings?.antiAfk !== false}
+            aria-label="Anti-AFK idle sway"
+            onChange={(event) => {
+              const target = event.currentTarget as HTMLElement & { selected: boolean }
+              void patchBehavior('antiAfk', Boolean(target.selected))
+            }}
+          />
+        </label>
+        <label class="setting-toggle">
+          <span>
+            <strong>Walk home after spawn</strong>
+            <span class="muted">Automatically path back to your saved Home anchor after joining or respawning.</span>
+          </span>
+          <md-switch
+            selected={state()?.settings?.autoWalkHome !== false}
+            aria-label="Walk home after spawn"
+            onChange={(event) => {
+              const target = event.currentTarget as HTMLElement & { selected: boolean }
+              void patchBehavior('autoWalkHome', Boolean(target.selected))
+            }}
+          />
+        </label>
+        <label class="setting-toggle">
+          <span>
+            <strong>Auto-sleep in bed</strong>
+            <span class="muted">Automatically tap the saved or nearby bed when night/sleep chat appears.</span>
+          </span>
+          <md-switch
+            selected={Boolean(state()?.settings?.autoSleep)}
+            aria-label="Auto-sleep in bed"
+            onChange={(event) => {
+              const target = event.currentTarget as HTMLElement & { selected: boolean }
+              void patchBehavior('autoSleep', Boolean(target.selected))
+            }}
+          />
+        </label>
       </md-filled-card>
 
       <md-filled-card class="card">

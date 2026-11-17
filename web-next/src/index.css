@@ -298,10 +298,122 @@ main.main-pane {
 .card-head {
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
+  align-items: center;
   gap: 12px;
   margin: 0 0 12px;
   min-height: 20px;
+}
+.card-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.inv-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.inv-equip-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.inv-section-label {
+  margin: 4px 0 0;
+  font-size: 11px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.inv-grid {
+  display: grid;
+  gap: 4px;
+}
+.inv-armor {
+  grid-template-columns: repeat(4, 38px);
+}
+.inv-offhand {
+  grid-template-columns: repeat(1, 38px);
+}
+.inv-hotbar,
+.inv-bag {
+  grid-template-columns: repeat(9, minmax(32px, 42px));
+}
+.inv-slot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  padding: 2px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: 8px;
+  background: var(--md-sys-color-surface-container-highest);
+  cursor: pointer;
+}
+.inv-slot:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.inv-slot.active {
+  border: 2px solid var(--md-sys-color-primary);
+  background: color-mix(in srgb, var(--md-sys-color-primary-container) 35%, var(--md-sys-color-surface-container-highest));
+}
+.item-icon {
+  display: block;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+.inv-count {
+  position: absolute;
+  right: 3px;
+  bottom: 1px;
+  font-family: Habbo, monospace;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 14px;
+  color: #fff;
+  -webkit-font-smoothing: none;
+  text-shadow: 1px 1px 0 #111, -1px 0 0 #111, 0 -1px 0 #111;
+}
+.inv-tooltip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+  z-index: 20;
+  pointer-events: none;
+  opacity: 0;
+  padding: 4px 8px;
+  border-radius: 6px;
+  white-space: nowrap;
+  background: rgba(16, 20, 17, 0.94);
+  border: 1px solid var(--md-sys-color-primary);
+  color: #f4fff6;
+  font-family: Habbo, monospace;
+  font-size: 24px;
+  line-height: 22px;
+  -webkit-font-smoothing: none;
+  text-shadow: 1px 1px 0 #111, -1px 0 0 #111, 0 -1px 0 #111;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+.inv-hotbar .inv-slot:nth-child(9n + 1) .inv-tooltip,
+.inv-bag .inv-slot:nth-child(9n + 1) .inv-tooltip {
+  left: 0;
+  transform: none;
+}
+.inv-hotbar .inv-slot:nth-child(9n) .inv-tooltip,
+.inv-bag .inv-slot:nth-child(9n) .inv-tooltip {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+.inv-slot:hover .inv-tooltip,
+.inv-slot:focus-visible .inv-tooltip {
+  opacity: 1;
+}
+.habbo-meta {
+  font-family: Habbo, monospace;
+  font-size: 22px;
+  line-height: 20px;
+  -webkit-font-smoothing: none;
 }
 .card-title {
   margin: 0;
@@ -399,6 +511,25 @@ md-list {
   --md-filled-tonal-icon-button-container-color: var(--md-sys-color-secondary-container);
   --md-filled-tonal-icon-button-icon-color: var(--md-sys-color-on-secondary-container);
 }
+.map-tool-tooltip {
+  position: absolute;
+  right: 68px;
+  transform: translateY(-50%);
+  z-index: 4;
+  pointer-events: none;
+  padding: 4px 10px;
+  border-radius: 8px;
+  white-space: nowrap;
+  background: rgba(16, 20, 17, 0.94);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  color: #f4fff6;
+  font-family: Habbo, monospace;
+  font-size: 24px;
+  line-height: 22px;
+  -webkit-font-smoothing: none;
+  text-shadow: 1px 1px 0 #111, -1px 0 0 #111, 0 -1px 0 #111;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
 .map-chip {
   position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%);
   max-width: calc(100% - 24px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none;
@@ -423,7 +554,8 @@ md-list {
   min-height: 0;
 }
 .map-area,
-.map-structures {
+.map-structures,
+.map-controls {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -435,6 +567,41 @@ md-list {
   font-size: 13px;
   line-height: 1.35;
   overflow: auto;
+}
+.map-controls {
+  max-height: min(56%, 400px);
+}
+.map-dpad-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.map-dpad {
+  display: grid;
+  grid-template-columns: repeat(3, 34px);
+  grid-template-rows: repeat(2, 34px);
+  gap: 4px;
+}
+.map-dpad-btn {
+  appearance: none;
+  border: 0;
+  border-radius: 8px;
+  background: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface);
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+}
+.map-dpad-btn:active {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+.map-body-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 .map-area {
   max-height: min(42%, 320px);

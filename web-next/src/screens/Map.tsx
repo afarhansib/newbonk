@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import ChatRow from '../components/ChatRow'
-import NavIcon from '../components/NavIcon'
+import NavIcon, { type IconName } from '../components/NavIcon'
 import { chatTail } from '../chat-feed'
 import { submitFormOnEnter } from '../form-enter'
 import {
@@ -12,7 +12,14 @@ import {
   type StructureDim,
   WorldMap
 } from '../map'
-import { type EntityFilters, type HoverInfo3D, type SectionSize, WorldMap3D } from '../map3d'
+import {
+  type EntityFilters,
+  type HoverInfo3D,
+  type SectionSize,
+  type TracerCategory,
+  type TracerFilters,
+  WorldMap3D
+} from '../map3d'
 import { pixelChat } from '../prefs'
 import { postJson, state } from '../store'
 import type { EntityCategory } from '../types'
@@ -32,8 +39,29 @@ const GLASS_KEY = 'newbonk-map-3d-glass'
 const WATER_KEY = 'newbonk-map-3d-water'
 const SIZE3D_KEY = 'newbonk-map-3d-size'
 const PANEL3D_KEY = 'newbonk-map-3d-panel'
+const HANDS_KEY = 'newbonk-map-hands'
+const TRACERS_KEY = 'newbonk-map-3d-tracers'
+
+type ClickAction = 'inspect' | 'aim' | 'goto' | 'mine' | 'bed'
+
+const CLICK_ACTIONS: Array<{ key: ClickAction; label: string }> = [
+  { key: 'inspect', label: 'Inspect' },
+  { key: 'aim', label: 'Aim' },
+  { key: 'goto', label: 'Walk To' },
+  { key: 'mine', label: 'Mine' },
+  { key: 'bed', label: 'Bed' }
+]
 
 const ENTITY_FILTER_DEFS: Array<{ key: EntityCategory; label: string; color: string }> = [
+  { key: 'hostile', label: 'Hostile', color: '#ef5350' },
+  { key: 'aquatic', label: 'Aquatic', color: '#4fc3f7' },
+  { key: 'passive', label: 'Passive', color: '#aed581' },
+  { key: 'item', label: 'Items', color: '#ffd54f' },
+  { key: 'other', label: 'Other', color: '#b0bec5' }
+]
+
+const TRACER_FILTER_DEFS: Array<{ key: TracerCategory; label: string; color: string }> = [
+  { key: 'player', label: 'Players', color: '#89d7a6' },
   { key: 'hostile', label: 'Hostile', color: '#ef5350' },
   { key: 'aquatic', label: 'Aquatic', color: '#4fc3f7' },
   { key: 'passive', label: 'Passive', color: '#aed581' },
@@ -45,6 +73,25 @@ const SECTION_SIZES: SectionSize[] = [16, 32, 48]
 
 function defaultEntityFilters (): EntityFilters {
   return { hostile: true, aquatic: true, passive: true, item: true, other: true }
+}
+
+function defaultTracerFilters (): TracerFilters {
+  return { player: false, hostile: false, aquatic: false, passive: false, item: false, other: false }
+}
+
+function loadTracerFilters (): TracerFilters {
+  const base = defaultTracerFilters()
+  try {
+    const raw = sessionStorage.getItem(TRACERS_KEY)
+    if (!raw) return base
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    for (const key of Object.keys(base) as TracerCategory[]) {
+      if (typeof parsed[key] === 'boolean') base[key] = parsed[key]
+    }
+  } catch {
+    /* keep defaults */
+  }
+  return base
 }
 
 function loadEntityFilters (): EntityFilters {
@@ -117,33 +164,146 @@ export default function MapScreen (props: { active: boolean }) {
   const [showWater, setShowWater] = createSignal(sessionStorage.getItem(WATER_KEY) !== '0')
   const [showEntities, setShowEntities] = createSignal(sessionStorage.getItem(ENTITIES_KEY) !== '0')
   const [entityFilters, setEntityFilters] = createSignal(loadEntityFilters())
+  const [tracerFilters, setTracerFilters] = createSignal<TracerFilters>(loadTracerFilters())
   const [povMode, setPovMode] = createSignal(false)
   const [sectionSize, setSectionSize] = createSignal<SectionSize>(loadSectionSize())
   const [show3dPanel, setShow3dPanel] = createSignal(sessionStorage.getItem(PANEL3D_KEY) === '1')
+  const [showHands, setShowHands] = createSignal(sessionStorage.getItem(HANDS_KEY) === '1')
+  const [clickAction, setClickAction] = createSignal<ClickAction>('inspect')
+  const [handStatus, setHandStatus] = createSignal('')
+  const [handError, setHandError] = createSignal('')
   const [hover3d, setHover3d] = createSignal<HoverInfo3D | null>(null)
+  const [toolTip, setToolTip] = createSignal<{ text: string; top: number } | null>(null)
   const [unit, setUnit] = createSignal<SelectUnit>(loadUnit())
   const [selection, setSelection] = createSignal<AreaSelection | null>(null)
   const [hover, setHover] = createSignal<HoverCoords | null>(null)
   const [text, setText] = createSignal('')
   const [error, setError] = createSignal('')
+  let moveHoldTimer: number | undefined
+
+  function showTip (event: Event, label: string) {
+    if (!stage) return
+    const el = event.currentTarget as HTMLElement
+    const sRect = stage.getBoundingClientRect()
+    const bRect = el.getBoundingClientRect()
+    setToolTip({ text: label, top: bRect.top - sRect.top + bRect.height / 2 })
+  }
+
+  function hideTip () {
+    setToolTip(null)
+  }
+
+  function ToolBtn (p: {
+    icon: IconName
+    label: string
+    active?: boolean
+    onClick: () => void
+  }) {
+    return (
+      <md-filled-tonal-icon-button
+        class={p.active ? 'map-tool-on' : undefined}
+        aria-label={p.label}
+        aria-pressed={p.active !== undefined ? (p.active ? 'true' : 'false') : undefined}
+        onPointerEnter={(e: PointerEvent) => { if (e.pointerType !== 'touch') showTip(e, p.label) }}
+        onPointerLeave={hideTip}
+        onFocus={(e: FocusEvent) => showTip(e, p.label)}
+        onBlur={hideTip}
+        onClick={() => { hideTip(); p.onClick() }}
+      >
+        <NavIcon name={p.icon} filled={p.active} />
+      </md-filled-tonal-icon-button>
+    )
+  }
+
+  async function postAction (body: Record<string, unknown>) {
+    setHandError('')
+    try {
+      const res = await postJson<{ ok: boolean; result?: { message?: string } }>('/api/action', body)
+      if (res?.result?.message) setHandStatus(res.result.message)
+    } catch (err) {
+      setHandError(err instanceof Error ? err.message : 'Action failed')
+    }
+  }
+
+  function startHoldMove (strafe: number, forward: number) {
+    stopHoldMove(false)
+    void postAction({ action: 'move', strafe, forward, ms: 400 })
+    moveHoldTimer = window.setInterval(() => {
+      void postAction({ action: 'move', strafe, forward, ms: 400 })
+    }, 240)
+  }
+
+  function stopHoldMove (sendStop = true) {
+    if (moveHoldTimer !== undefined) {
+      clearInterval(moveHoldTimer)
+      moveHoldTimer = undefined
+      if (sendStop) void postAction({ action: 'stop' })
+    }
+  }
+
+  function handle3dClick (info: HoverInfo3D) {
+    const act = clickAction()
+    if (act === 'inspect') return
+    if (act === 'aim') {
+      void postAction({
+        action: 'look_at',
+        x: info.x + 0.5,
+        y: info.y + (info.kind === 'entity' ? 1 : 0.5),
+        z: info.z + 0.5
+      })
+      return
+    }
+    if (act === 'goto') {
+      void postAction({
+        action: 'goto',
+        x: info.x,
+        y: info.y + (info.kind === 'block' ? 1 : 0),
+        z: info.z,
+        label: info.label
+      })
+      return
+    }
+    if (act === 'mine' && info.kind === 'block') {
+      void postAction({
+        action: 'mine',
+        x: info.x,
+        y: info.y,
+        z: info.z,
+        face: info.face ?? 1,
+        enabled: true
+      })
+      return
+    }
+    if (act === 'bed') {
+      void postAction({ action: 'tap_bed', x: info.x, y: info.y, z: info.z })
+    }
+  }
 
   onMount(() => {
     if (!stage || !canvas2d || !canvas3d) return
     map = new WorldMap(canvas2d, stage, () => state(), () => props.active && mode() === '2d', () => showSim(), () => showLabels())
     map.onSelectionChange(setSelection)
     map.onHoverChange(setHover)
+    map.onPointClick((pt) => {
+      if (clickAction() !== 'goto') return
+      const feetY = Math.round((state()?.self?.y ?? 64) - 1.62)
+      void postAction({ action: 'goto', x: pt.x, y: feetY, z: pt.z })
+    })
     map.setSelectUnit(unit())
     map.setSelectMode(selectOn() && mode() === '2d')
     map.setShowStructures(showStructures())
     map.setStructureFilters(structureFilters())
+    map.setShowGlass(showGlass())
     map.start()
     map3d = new WorldMap3D(canvas3d, stage, () => state(), () => props.active && mode() === '3d')
     map3d.onHoverChange(setHover3d)
+    map3d.onBlockClick(handle3dClick)
     map3d.setCullFaces(cullFaces())
     map3d.setShowGlass(showGlass())
     map3d.setShowWater(showWater())
     map3d.setShowEntities(showEntities())
     map3d.setEntityFilters(entityFilters())
+    map3d.setTracerFilters(tracerFilters())
     map3d.setPovMode(povMode())
     map3d.setSectionSize(sectionSize())
     map3d.start()
@@ -153,6 +313,7 @@ export default function MapScreen (props: { active: boolean }) {
     })
     observer.observe(stage)
     onCleanup(() => {
+      stopHoldMove(false)
       observer.disconnect()
       map?.stop()
       map3d?.stop()
@@ -193,7 +354,9 @@ export default function MapScreen (props: { active: boolean }) {
   })
 
   createEffect(() => {
-    map3d?.setShowGlass(showGlass())
+    const show = showGlass()
+    map?.setShowGlass(show)
+    map3d?.setShowGlass(show)
   })
 
   createEffect(() => {
@@ -209,6 +372,10 @@ export default function MapScreen (props: { active: boolean }) {
   })
 
   createEffect(() => {
+    map3d?.setTracerFilters(tracerFilters())
+  })
+
+  createEffect(() => {
     map3d?.setPovMode(povMode())
   })
 
@@ -220,6 +387,19 @@ export default function MapScreen (props: { active: boolean }) {
     const next = { ...entityFilters(), [key]: !entityFilters()[key] }
     setEntityFilters(next)
     sessionStorage.setItem(ENTITY_FILTERS_KEY, JSON.stringify(next))
+  }
+
+  function toggleTracerFilter (key: TracerCategory) {
+    const next = { ...tracerFilters(), [key]: !tracerFilters()[key] }
+    setTracerFilters(next)
+    sessionStorage.setItem(TRACERS_KEY, JSON.stringify(next))
+  }
+
+  function setAllTracers (enabled: boolean) {
+    const next = defaultTracerFilters()
+    for (const key of Object.keys(next) as TracerCategory[]) next[key] = enabled
+    setTracerFilters(next)
+    sessionStorage.setItem(TRACERS_KEY, JSON.stringify(next))
   }
 
   function pickSectionSize (size: SectionSize) {
@@ -338,208 +518,328 @@ export default function MapScreen (props: { active: boolean }) {
           class="map-canvas-3d"
           style={{ display: mode() === '3d' ? 'block' : 'none' }}
         />
-        <div class="map-tools">
-          <md-filled-tonal-icon-button
-            class={mode() === '3d' ? 'map-tool-on' : undefined}
-            aria-label={mode() === '3d' ? 'Switch to 2D map' : 'Switch to 3D sections'}
-            aria-pressed={mode() === '3d' ? 'true' : 'false'}
+        <div class="map-tools" onScroll={hideTip}>
+          <ToolBtn
+            icon="view-3d"
+            label={mode() === '3d' ? 'Switch to 2D map' : 'Switch to 3D sections'}
+            active={mode() === '3d'}
             onClick={toggleMode}
-          >
-            <NavIcon name="view-3d" filled={mode() === '3d'} />
-          </md-filled-tonal-icon-button>
-          <md-filled-tonal-icon-button aria-label="Zoom in" onClick={zoomIn}><NavIcon name="zoom-in" /></md-filled-tonal-icon-button>
-          <md-filled-tonal-icon-button aria-label="Zoom out" onClick={zoomOut}><NavIcon name="zoom-out" /></md-filled-tonal-icon-button>
-          <md-filled-tonal-icon-button aria-label="Recenter on the bot" onClick={recenter}><NavIcon name="recenter" /></md-filled-tonal-icon-button>
+          />
+          <ToolBtn icon="zoom-in" label="Zoom in" onClick={zoomIn} />
+          <ToolBtn icon="zoom-out" label="Zoom out" onClick={zoomOut} />
+          <ToolBtn icon="recenter" label="Recenter on the bot" onClick={recenter} />
+          <ToolBtn
+            icon="glass"
+            label={showGlass() ? 'Hide glass blocks' : 'Show glass blocks'}
+            active={showGlass()}
+            onClick={() => {
+              const next = !showGlass()
+              setShowGlass(next)
+              sessionStorage.setItem(GLASS_KEY, next ? '1' : '0')
+            }}
+          />
+          <ToolBtn
+            icon="gamepad"
+            label={showHands() ? 'Hide bot controls' : 'Show bot controls'}
+            active={showHands()}
+            onClick={() => {
+              const next = !showHands()
+              setShowHands(next)
+              sessionStorage.setItem(HANDS_KEY, next ? '1' : '0')
+            }}
+          />
           <Show when={mode() === '3d'}>
-            <md-filled-tonal-icon-button
-              class={povMode() ? 'map-tool-on' : undefined}
-              aria-label={povMode() ? 'Exit first-person bot view' : 'Switch to first-person bot view'}
-              aria-pressed={povMode() ? 'true' : 'false'}
+            <ToolBtn
+              icon="pov"
+              label={povMode() ? 'Exit first-person bot view' : 'First-person bot view'}
+              active={povMode()}
               onClick={() => setPovMode(!povMode())}
-            >
-              <NavIcon name="pov" filled={povMode()} />
-            </md-filled-tonal-icon-button>
-            <md-filled-tonal-icon-button
-              class={cullFaces() ? 'map-tool-on' : undefined}
-              aria-label={cullFaces() ? 'Disable cutaway culling' : 'Enable cutaway culling'}
-              aria-pressed={cullFaces() ? 'true' : 'false'}
+            />
+            <ToolBtn
+              icon="cull"
+              label={cullFaces() ? 'Disable cutaway culling' : 'Enable cutaway culling'}
+              active={cullFaces()}
               onClick={() => {
                 const next = !cullFaces()
                 setCullFaces(next)
                 sessionStorage.setItem(CULL_KEY, next ? '1' : '0')
               }}
-            >
-              <NavIcon name="cull" filled={cullFaces()} />
-            </md-filled-tonal-icon-button>
-            <md-filled-tonal-icon-button
-              class={showGlass() ? 'map-tool-on' : undefined}
-              aria-label={showGlass() ? 'Hide glass blocks' : 'Show glass blocks'}
-              aria-pressed={showGlass() ? 'true' : 'false'}
-              onClick={() => {
-                const next = !showGlass()
-                setShowGlass(next)
-                sessionStorage.setItem(GLASS_KEY, next ? '1' : '0')
-              }}
-            >
-              <NavIcon name="glass" filled={showGlass()} />
-            </md-filled-tonal-icon-button>
-            <md-filled-tonal-icon-button
-              class={showWater() ? 'map-tool-on' : undefined}
-              aria-label={showWater() ? 'Hide water' : 'Show water'}
-              aria-pressed={showWater() ? 'true' : 'false'}
+            />
+            <ToolBtn
+              icon="water"
+              label={showWater() ? 'Hide water' : 'Show water'}
+              active={showWater()}
               onClick={() => {
                 const next = !showWater()
                 setShowWater(next)
                 sessionStorage.setItem(WATER_KEY, next ? '1' : '0')
               }}
-            >
-              <NavIcon name="water" filled={showWater()} />
-            </md-filled-tonal-icon-button>
-            <md-filled-tonal-icon-button
-              class={showEntities() ? 'map-tool-on' : undefined}
-              aria-label={showEntities() ? 'Hide entities' : 'Show entities'}
-              aria-pressed={showEntities() ? 'true' : 'false'}
+            />
+            <ToolBtn
+              icon="entities"
+              label={showEntities() ? 'Hide entities' : 'Show entities'}
+              active={showEntities()}
               onClick={() => {
                 const next = !showEntities()
                 setShowEntities(next)
                 sessionStorage.setItem(ENTITIES_KEY, next ? '1' : '0')
               }}
-            >
-              <NavIcon name="entities" filled={showEntities()} />
-            </md-filled-tonal-icon-button>
-            <md-filled-tonal-icon-button
-              class={show3dPanel() ? 'map-tool-on' : undefined}
-              aria-label={show3dPanel() ? 'Hide 3D options' : 'Show 3D options'}
-              aria-pressed={show3dPanel() ? 'true' : 'false'}
+            />
+            <ToolBtn
+              icon="layers"
+              label={show3dPanel() ? 'Hide 3D options' : 'Show 3D options'}
+              active={show3dPanel()}
               onClick={() => {
                 const next = !show3dPanel()
                 setShow3dPanel(next)
                 sessionStorage.setItem(PANEL3D_KEY, next ? '1' : '0')
               }}
-            >
-              <NavIcon name="layers" filled={show3dPanel()} />
-            </md-filled-tonal-icon-button>
+            />
           </Show>
           <Show when={mode() === '2d'}>
-            <Show
-              when={showSim()}
-              fallback={
-                <md-filled-tonal-icon-button
-                  aria-label="Show simulation distance"
-                  aria-pressed="false"
-                  onClick={() => { setShowSim(true); sessionStorage.setItem(SIM_KEY, '1') }}
-                >
-                  <NavIcon name="sim" />
-                </md-filled-tonal-icon-button>
-              }
-            >
-              <md-filled-tonal-icon-button
-                class="map-tool-on"
-                aria-label="Hide simulation distance"
-                aria-pressed="true"
-                onClick={() => { setShowSim(false); sessionStorage.setItem(SIM_KEY, '0') }}
-              >
-                <NavIcon name="sim" filled />
-              </md-filled-tonal-icon-button>
-            </Show>
+            <ToolBtn
+              icon="sim"
+              label={showSim() ? 'Hide simulation distance' : 'Show simulation distance'}
+              active={showSim()}
+              onClick={() => {
+                const next = !showSim()
+                setShowSim(next)
+                sessionStorage.setItem(SIM_KEY, next ? '1' : '0')
+              }}
+            />
           </Show>
-          <Show
-            when={showChat()}
-            fallback={
-              <md-filled-tonal-icon-button
-                aria-label="Show chat on the map"
-                aria-pressed="false"
-                onClick={() => { setShowChat(true); sessionStorage.setItem(CHAT_KEY, '1') }}
-              >
-                <NavIcon name="map-chat" />
-              </md-filled-tonal-icon-button>
-            }
-          >
-            <md-filled-tonal-icon-button
-              class="map-tool-on"
-              aria-label="Hide chat on the map"
-              aria-pressed="true"
-              onClick={() => { setShowChat(false); sessionStorage.setItem(CHAT_KEY, '0') }}
-            >
-              <NavIcon name="map-chat" filled />
-            </md-filled-tonal-icon-button>
-          </Show>
+          <ToolBtn
+            icon="map-chat"
+            label={showChat() ? 'Hide chat on the map' : 'Show chat on the map'}
+            active={showChat()}
+            onClick={() => {
+              const next = !showChat()
+              setShowChat(next)
+              sessionStorage.setItem(CHAT_KEY, next ? '1' : '0')
+            }}
+          />
           <Show when={mode() === '2d'}>
-            <md-filled-tonal-icon-button
-              class={selectOn() ? 'map-tool-on' : undefined}
-              aria-label={selectOn() ? 'Turn off area select' : 'Select an area'}
-              aria-pressed={selectOn() ? 'true' : 'false'}
+            <ToolBtn
+              icon="select"
+              label={selectOn() ? 'Turn off area select' : 'Select an area'}
+              active={selectOn()}
               onClick={toggleSelect}
-            >
-              <NavIcon name="select" filled={selectOn()} />
-            </md-filled-tonal-icon-button>
-            <md-filled-tonal-icon-button
-              class={showLabels() ? 'map-tool-on' : undefined}
-              aria-label={showLabels() ? 'Hide grid labels' : 'Show grid labels'}
-              aria-pressed={showLabels() ? 'true' : 'false'}
+            />
+            <ToolBtn
+              icon="labels"
+              label={showLabels() ? 'Hide grid labels' : 'Show grid labels'}
+              active={showLabels()}
               onClick={() => {
                 const next = !showLabels()
                 setShowLabels(next)
                 sessionStorage.setItem(LABELS_KEY, next ? '1' : '0')
               }}
-            >
-              <NavIcon name="labels" filled={showLabels()} />
-            </md-filled-tonal-icon-button>
-            <md-filled-tonal-icon-button
-              class={showStructures() ? 'map-tool-on' : undefined}
-              aria-label={showStructures() ? 'Hide structures' : 'Show structures'}
-              aria-pressed={showStructures() ? 'true' : 'false'}
+            />
+            <ToolBtn
+              icon="structures"
+              label={showStructures() ? 'Hide structures' : 'Show structures'}
+              active={showStructures()}
               onClick={() => {
                 const next = !showStructures()
                 setShowStructures(next)
                 sessionStorage.setItem(STRUCTURES_KEY, next ? '1' : '0')
               }}
-            >
-              <NavIcon name="structures" filled={showStructures()} />
-            </md-filled-tonal-icon-button>
+            />
           </Show>
         </div>
-        <Show when={mode() === '3d' && show3dPanel()}>
-          <div class="map-left-panels" onPointerDown={(event) => event.stopPropagation()}>
-            <div class="map-structures">
-              <p class="map-area-label">3D Volume</p>
-              <div class="map-area-modes">
-                <For each={SECTION_SIZES}>
-                  {(size) => (
-                    <button
-                      type="button"
-                      class={sectionSize() === size ? 'map-area-mode on' : 'map-area-mode'}
-                      aria-pressed={sectionSize() === size ? 'true' : 'false'}
-                      onClick={() => pickSectionSize(size)}
-                    >
-                      {size}³
-                    </button>
-                  )}
-                </For>
-              </div>
-              <p class="map-area-label">Entities ({state()?.entities?.length || 0} nearby)</p>
-              <div class="map-structure-filters">
-                <For each={ENTITY_FILTER_DEFS}>
-                  {(filter) => (
-                    <button
-                      type="button"
-                      class={entityFilters()[filter.key] && showEntities() ? 'map-structure-chip on' : 'map-structure-chip'}
-                      aria-pressed={entityFilters()[filter.key] ? 'true' : 'false'}
-                      onClick={() => toggleEntityFilter(filter.key)}
-                    >
-                      <span class="map-structure-swatch" style={{ background: filter.color }} />
-                      {filter.label}
-                    </button>
-                  )}
-                </For>
-              </div>
-              <p class="map-area-hint">Drag to orbit · Right/Shift-drag to pan · Scroll to zoom</p>
+        <Show when={toolTip()}>
+          {(tip) => (
+            <div class="map-tool-tooltip" role="tooltip" style={{ top: `${tip().top}px` }}>
+              {tip().text}
             </div>
-          </div>
+          )}
         </Show>
-        <Show when={mode() === '2d' && (selectOn() || showStructures())}>
+        <Show when={showHands() || (mode() === '3d' && show3dPanel()) || (mode() === '2d' && (selectOn() || showStructures()))}>
           <div class="map-left-panels" onPointerDown={(event) => event.stopPropagation()}>
-            <Show when={selectOn()}>
+            <Show when={showHands()}>
+              <div class="map-controls">
+                <p class="map-area-label">Click / Tap Mode</p>
+                <div class="map-area-modes">
+                  <For each={CLICK_ACTIONS}>
+                    {(item) => (
+                      <button
+                        type="button"
+                        class={clickAction() === item.key ? 'map-area-mode on' : 'map-area-mode'}
+                        aria-pressed={clickAction() === item.key ? 'true' : 'false'}
+                        onClick={() => setClickAction(item.key)}
+                      >
+                        {item.label}
+                      </button>
+                    )}
+                  </For>
+                </div>
+                <p class="map-area-label">Hands &amp; Path</p>
+                <div class="map-area-modes">
+                  <button
+                    type="button"
+                    class={state()?.botAction?.follow ? 'map-area-mode on' : 'map-area-mode'}
+                    onClick={() => postAction({ action: 'follow' })}
+                  >
+                    Follow
+                  </button>
+                  <button
+                    type="button"
+                    class={state()?.botAction?.mining ? 'map-area-mode on' : 'map-area-mode'}
+                    onClick={() => postAction({ action: 'mine' })}
+                  >
+                    {state()?.botAction?.mining ? 'Stop Mine' : 'Mine'}
+                  </button>
+                  <button
+                    type="button"
+                    class="map-area-mode"
+                    disabled={!state()?.settings?.home}
+                    onClick={() => postAction({ action: 'go_home' })}
+                  >
+                    Go Home
+                  </button>
+                  <button
+                    type="button"
+                    class="map-area-mode"
+                    onClick={() => postAction({ action: 'save_home' })}
+                  >
+                    Set Home
+                  </button>
+                  <button
+                    type="button"
+                    class="map-area-mode"
+                    onClick={() => postAction({ action: 'tap_bed' })}
+                  >
+                    Bed
+                  </button>
+                  <button
+                    type="button"
+                    class="map-area-mode"
+                    onClick={() => postAction({ action: 'stop' })}
+                  >
+                    Stop
+                  </button>
+                </div>
+                <div class="map-dpad-row">
+                  <div class="map-dpad">
+                    <span />
+                    <button
+                      type="button"
+                      class="map-dpad-btn"
+                      onPointerDown={() => startHoldMove(0, 1)}
+                      onPointerUp={() => stopHoldMove(true)}
+                      onPointerCancel={() => stopHoldMove(true)}
+                      onPointerLeave={() => stopHoldMove(true)}
+                    >
+                      W
+                    </button>
+                    <span />
+                    <button
+                      type="button"
+                      class="map-dpad-btn"
+                      onPointerDown={() => startHoldMove(1, 0)}
+                      onPointerUp={() => stopHoldMove(true)}
+                      onPointerCancel={() => stopHoldMove(true)}
+                      onPointerLeave={() => stopHoldMove(true)}
+                    >
+                      A
+                    </button>
+                    <button
+                      type="button"
+                      class="map-dpad-btn"
+                      onPointerDown={() => startHoldMove(0, -1)}
+                      onPointerUp={() => stopHoldMove(true)}
+                      onPointerCancel={() => stopHoldMove(true)}
+                      onPointerLeave={() => stopHoldMove(true)}
+                    >
+                      S
+                    </button>
+                    <button
+                      type="button"
+                      class="map-dpad-btn"
+                      onPointerDown={() => startHoldMove(-1, 0)}
+                      onPointerUp={() => stopHoldMove(true)}
+                      onPointerCancel={() => stopHoldMove(true)}
+                      onPointerLeave={() => stopHoldMove(true)}
+                    >
+                      D
+                    </button>
+                  </div>
+                  <div class="map-body-actions">
+                    <button type="button" class="map-area-mode" onClick={() => postAction({ action: 'jump' })}>Jump</button>
+                    <button
+                      type="button"
+                      class={state()?.botAction?.sneaking ? 'map-area-mode on' : 'map-area-mode'}
+                      onClick={() => postAction({ action: 'sneak' })}
+                    >
+                      Sneak
+                    </button>
+                    <button type="button" class="map-area-mode" onClick={() => postAction({ action: 'swing' })}>Swing</button>
+                  </div>
+                </div>
+                <Show when={state()?.botAction?.path?.length}>
+                  <p class="map-area-hint">{`${state()!.botAction!.pathLabel || 'Walking'} (${state()!.botAction!.path.length} steps)`}</p>
+                </Show>
+                <Show when={handStatus()}><p class="map-area-hint">{handStatus()}</p></Show>
+                <Show when={handError()}><p class="error">{handError()}</p></Show>
+              </div>
+            </Show>
+            <Show when={mode() === '3d' && show3dPanel()}>
+              <div class="map-structures">
+                <p class="map-area-label">3D Volume</p>
+                <div class="map-area-modes">
+                  <For each={SECTION_SIZES}>
+                    {(size) => (
+                      <button
+                        type="button"
+                        class={sectionSize() === size ? 'map-area-mode on' : 'map-area-mode'}
+                        aria-pressed={sectionSize() === size ? 'true' : 'false'}
+                        onClick={() => pickSectionSize(size)}
+                      >
+                        {size}³
+                      </button>
+                    )}
+                  </For>
+                </div>
+                <p class="map-area-label">Entities ({state()?.entities?.length || 0} nearby)</p>
+                <div class="map-structure-filters">
+                  <For each={ENTITY_FILTER_DEFS}>
+                    {(filter) => (
+                      <button
+                        type="button"
+                        class={entityFilters()[filter.key] && showEntities() ? 'map-structure-chip on' : 'map-structure-chip'}
+                        aria-pressed={entityFilters()[filter.key] ? 'true' : 'false'}
+                        onClick={() => toggleEntityFilter(filter.key)}
+                      >
+                        <span class="map-structure-swatch" style={{ background: filter.color }} />
+                        {filter.label}
+                      </button>
+                    )}
+                  </For>
+                </div>
+                <p class="map-area-label">Tracers</p>
+                <div class="map-area-modes">
+                  <button type="button" class="map-area-mode" onClick={() => setAllTracers(true)}>All</button>
+                  <button type="button" class="map-area-mode" onClick={() => setAllTracers(false)}>None</button>
+                </div>
+                <div class="map-structure-filters">
+                  <For each={TRACER_FILTER_DEFS}>
+                    {(filter) => (
+                      <button
+                        type="button"
+                        class={tracerFilters()[filter.key] ? 'map-structure-chip on' : 'map-structure-chip'}
+                        aria-pressed={tracerFilters()[filter.key] ? 'true' : 'false'}
+                        onClick={() => toggleTracerFilter(filter.key)}
+                      >
+                        <span class="map-structure-swatch" style={{ background: filter.color }} />
+                        {filter.label}
+                      </button>
+                    )}
+                  </For>
+                </div>
+                <p class="map-area-hint">Drag to orbit · Right/Shift-drag to pan · Scroll to zoom</p>
+              </div>
+            </Show>
+            <Show when={mode() === '2d' && selectOn()}>
               <div class="map-area">
                 <div class="map-area-modes">
                   <button
@@ -600,7 +900,7 @@ export default function MapScreen (props: { active: boolean }) {
                 </Show>
               </div>
             </Show>
-            <Show when={showStructures()}>
+            <Show when={mode() === '2d' && showStructures()}>
               <div class="map-structures">
                 <div class="map-area-modes">
                   <button type="button" class="map-area-mode" onClick={() => setDimFilters(true)}>All</button>

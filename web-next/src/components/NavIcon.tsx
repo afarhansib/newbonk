@@ -20,7 +20,14 @@ const ICONS = {
   glass: 'grid_on',
   water: 'water_drop',
   pov: 'visibility',
-  layers: 'layers'
+  layers: 'layers',
+  gamepad: 'sports_esports',
+  home_pin: 'home_pin',
+  follow: 'directions_walk',
+  mine: 'hardware',
+  bed: 'bed',
+  refresh: 'refresh',
+  stop: 'stop'
 } as const
 
 export type IconName = keyof typeof ICONS

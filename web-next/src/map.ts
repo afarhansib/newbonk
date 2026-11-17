@@ -217,6 +217,8 @@ export class WorldMap {
   private hoveredFocusKey: string | null = null
   private pointerOrigin: { x: number; y: number; id: number } | null = null
   private pointerDragged = false
+  private showGlass = true
+  private pointClickCb: ((pt: { x: number; z: number }) => void) | null = null
 
   constructor (
     private canvas: HTMLCanvasElement,
@@ -241,6 +243,17 @@ export class WorldMap {
   setStructureFilters (filters: Record<string, boolean>) {
     this.structureFilters = { ...defaultStructureFilters(), ...filters }
     this.dirty = true
+  }
+
+  setShowGlass (enabled: boolean) {
+    if (this.showGlass === enabled) return
+    this.showGlass = enabled
+    this.terrainKey = ''
+    this.dirty = true
+  }
+
+  onPointClick (handler: (pt: { x: number; z: number }) => void) {
+    this.pointClickCb = handler
   }
 
   start () {
@@ -526,6 +539,9 @@ export class WorldMap {
     if (wasTap && this.tryFocusEdge(event)) {
       this.dragStart = null
       this.dragEnd = null
+    } else if (wasTap && !this.selectEnabled) {
+      const world = this.screenToWorld(event.clientX, event.clientY)
+      this.pointClickCb?.({ x: Math.floor(world.x), z: Math.floor(world.z) })
     } else if (this.selectEnabled && this.dragStart && this.dragEnd && finishing) {
       this.selection = buildAreaSelection(
         this.selectUnit,
@@ -652,6 +668,7 @@ export class WorldMap {
     const rulerBand = this.showLabels() ? this.measureRulerBand(ctx, ratio, bounds) : 0
     this.drawSelection(ctx, self, ratio)
     this.drawStructures(ctx, state, self, ratio)
+    this.drawBotPathAndHome(ctx, state, self, ratio)
     this.drawPins(ctx, state, self, ratio, width, height, rulerBand)
     if (this.showLabels()) this.drawGridLabels(ctx, self, ratio, bounds, width, height, rulerBand)
     this.drawOffscreenIndicators(ctx, state, self, ratio, width, height, rulerBand)
@@ -1069,6 +1086,53 @@ export class WorldMap {
     ctx.drawImage(tile.canvas, origin.sx, origin.sy, tile.sx * 16 * blockPx, tile.sz * 16 * blockPx)
   }
 
+  private drawBotPathAndHome (
+    ctx: CanvasRenderingContext2D,
+    state: DashState | null,
+    self: Pose | null,
+    ratio: number
+  ) {
+    const path = state?.botAction?.path || []
+    if (path.length && self) {
+      ctx.save()
+      ctx.lineCap = 'round'
+      ctx.lineJoin = 'round'
+      ctx.beginPath()
+      const start = this.worldToScreen(self.x, self.z, self)
+      ctx.moveTo(start.sx, start.sy)
+      for (const wp of path) {
+        const pt = this.worldToScreen(wp.x + 0.5, wp.z + 0.5, self)
+        ctx.lineTo(pt.sx, pt.sy)
+      }
+      ctx.strokeStyle = '#111111'
+      ctx.lineWidth = Math.max(5, ratio * 3.5)
+      ctx.stroke()
+      ctx.strokeStyle = '#a4f4c1'
+      ctx.lineWidth = Math.max(2.5, ratio * 2)
+      ctx.stroke()
+      ctx.restore()
+    }
+    const home = state?.settings?.home
+    if (home && home.dimension === (state?.dimension || 'overworld')) {
+      const pt = this.worldToScreen(home.x + 0.5, home.z + 0.5, self)
+      const r = Math.max(6, 7 * ratio)
+      ctx.save()
+      ctx.fillStyle = '#ffd54f'
+      ctx.strokeStyle = '#111111'
+      ctx.lineWidth = Math.max(2, ratio * 1.5)
+      ctx.beginPath()
+      ctx.moveTo(pt.sx, pt.sy - r)
+      ctx.lineTo(pt.sx + r, pt.sy)
+      ctx.lineTo(pt.sx, pt.sy + r)
+      ctx.lineTo(pt.sx - r, pt.sy)
+      ctx.closePath()
+      ctx.fill()
+      ctx.stroke()
+      this.drawNameplate(ctx, 'Home', Math.round(pt.sx + r + 5 * ratio), Math.round(pt.sy - 10 * ratio), Math.max(18, Math.round(22 * ratio)))
+      ctx.restore()
+    }
+  }
+
   private scheduleBiomes (state: DashState | null, bounds: Bounds) {
     const seed = state?.seed
     const dim = state?.dimension || 'overworld'
@@ -1287,7 +1351,7 @@ export class WorldMap {
     }
     const sx = cx1 - cx0 + 1
     const sz = cz1 - cz0 + 1
-    const key = [state.terrainRev || 0, state.dimension || '', cx0, cz0, sx, sz].join(':')
+    const key = [state.terrainRev || 0, state.dimension || '', this.showGlass ? 1 : 0, cx0, cz0, sx, sz].join(':')
     if (key === this.terrainKey) return
     this.terrainKey = key
     clearTimeout(this.terrainTimer)
@@ -1297,6 +1361,7 @@ export class WorldMap {
   private async requestTerrain (cx: number, cz: number, sx: number, sz: number) {
     const id = ++this.terrainRequest
     const params = new URLSearchParams({ cx: String(cx), cz: String(cz), sx: String(sx), sz: String(sz) })
+    if (!this.showGlass) params.set('glass', '0')
     const value = token()
     if (value) params.set('token', value)
     const res = await fetch('/api/terrain?' + params).catch(() => null)

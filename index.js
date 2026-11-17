@@ -292,8 +292,15 @@ async function connect () {
   attachClientReadyHandshake(client, syncOpts)
   const movement = attachWorldSync(client, syncOpts)
   const inventory = attachInventory(client, { log, version: () => client.version || version })
-  dashboard.attach(client, { movement, log })
-  attachChatCommands(client, { log, movement, settings, inventory })
+  dashboard.attach(client, { movement, inventory, log })
+  attachChatCommands(client, {
+    log,
+    movement,
+    settings,
+    inventory,
+    actions: dashboard.actions,
+    onReply: (msg) => dashboard.note('[cmd] ' + msg)
+  })
   attachAutoRespawn(client, syncOpts)
   attachChatLog(client, { log, projectRoot: __dirname })
   attachSkinCapture(client, { log, projectRoot: __dirname })
