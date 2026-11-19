@@ -15,7 +15,7 @@ setInterval(() => setNow(Date.now()), 1000)
 
 export { token, activeBot, state, lockError, unlocked, now }
 
-export async function selectBot(id: string) {
+export async function selectBot (id: string) {
   const next = id || 'main'
   rememberBotId(next)
   setActiveBot(next)
@@ -26,7 +26,7 @@ export async function selectBot(id: string) {
   openStream()
 }
 
-export function sessionText(): string {
+export function sessionText (): string {
   const snap = state()
   if (!snap) return 'Offline'
   if (snap.control?.desired === 'stopped' && snap.status !== 'online') return 'Stopped'
@@ -37,7 +37,7 @@ export function sessionText(): string {
   return 'Offline'
 }
 
-function formatDuration(ms: number) {
+function formatDuration (ms: number) {
   const seconds = Math.max(0, Math.floor(ms / 1000))
   const hours = Math.floor(seconds / 3600)
   const minutes = Math.floor((seconds % 3600) / 60)
@@ -47,7 +47,7 @@ function formatDuration(ms: number) {
   return rest + 's'
 }
 
-function openStream() {
+function openStream () {
   source?.close()
   source = new EventSource('/api/events' + authQuery(token()))
   source.onmessage = (event) => {
@@ -55,7 +55,7 @@ function openStream() {
   }
 }
 
-export async function unlock(next = token()) {
+export async function unlock (next = token()) {
   setToken(next)
   setLockError('')
   try {
@@ -88,10 +88,10 @@ export async function unlock(next = token()) {
   }
 }
 
-export function postJson<T = Record<string, unknown>>(path: string, body: unknown) {
+export function postJson<T = Record<string, unknown>> (path: string, body: unknown) {
   return api<T>(token(), path, { method: 'POST', body: JSON.stringify(body) })
 }
 
-export function olderChat(before: number) {
+export function olderChat (before: number) {
   return api<{ lines: ChatLine[] }>(token(), '/api/chat?before=' + before + '&limit=100')
 }
