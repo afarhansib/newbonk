@@ -1442,3 +1442,13 @@ md-list {
   flex: 1;
   min-width: 200px;
 }
+
+.fleet-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 12px;
+}
+.fleet-card.active {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: -2px;
+}

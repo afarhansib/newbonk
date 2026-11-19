@@ -6,6 +6,7 @@ const ICONS = {
   chat: 'chat',
   trades: 'menu_book',
   skins: 'checkroom',
+  fleet: 'hub',
   list: 'format_list_bulleted',
   settings: 'settings',
   'zoom-in': 'zoom_in',

@@ -1,8 +1,9 @@
 import { createSignal } from 'solid-js'
-import { api, authQuery, readToken, rememberToken } from './api'
+import { api, authQuery, readBotId, readToken, rememberBotId, rememberToken } from './api'
 import type { ChatLine, DashState } from './types'
 
 const [token, setToken] = createSignal(readToken())
+const [activeBot, setActiveBot] = createSignal(readBotId())
 const [state, setState] = createSignal<DashState | null>(null)
 const [lockError, setLockError] = createSignal('')
 const [unlocked, setUnlocked] = createSignal(false)
@@ -12,7 +13,18 @@ let source: EventSource | null = null
 
 setInterval(() => setNow(Date.now()), 1000)
 
-export { token, state, lockError, unlocked, now }
+export { token, activeBot, state, lockError, unlocked, now }
+
+export async function selectBot (id: string) {
+  const next = id || 'main'
+  rememberBotId(next)
+  setActiveBot(next)
+  try {
+    const snap = await api<DashState>(token(), '/api/state')
+    setState(snap)
+  } catch { /* ignore */ }
+  openStream()
+}
 
 export function sessionText (): string {
   const snap = state()

@@ -1,6 +1,6 @@
-export type Screen = 'status' | 'map' | 'chat' | 'trades' | 'skins' | 'settings'
+export type Screen = 'status' | 'map' | 'chat' | 'trades' | 'skins' | 'fleet' | 'settings'
 
-export const MAIN: Array<Exclude<Screen, 'settings'>> = ['status', 'map', 'chat', 'trades', 'skins']
+export const MAIN: Array<Exclude<Screen, 'settings'>> = ['status', 'map', 'chat', 'trades', 'skins', 'fleet']
 
 export const DESTINATIONS = MAIN.map((id) => ({
   id,
@@ -14,6 +14,7 @@ export function labelFor (name: Exclude<Screen, 'settings'>) {
   if (name === 'map') return 'Map'
   if (name === 'trades') return 'Trades'
   if (name === 'skins') return 'Skins'
+  if (name === 'fleet') return 'Fleet'
   return 'Chat'
 }
 
@@ -24,6 +25,7 @@ export function screenFromPath (pathname: string): Screen | null {
   if (path === '/chat') return 'chat'
   if (path === '/trades') return 'trades'
   if (path === '/skins') return 'skins'
+  if (path === '/fleet') return 'fleet'
   if (path === '/settings' || path === '/about') return 'settings'
   return null
 }

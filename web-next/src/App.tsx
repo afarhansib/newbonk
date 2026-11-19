@@ -18,7 +18,7 @@ import NavIcon from './components/NavIcon'
 import NavigationBar from './components/NavigationBar'
 import NavigationRail from './components/NavigationRail'
 import { DESTINATIONS, MAIN, pathFor, screenFromPath, type Screen } from './routes'
-import { lockError, state, unlock, unlocked } from './store'
+import { activeBot, lockError, state, unlock, unlocked } from './store'
 
 export default function App (props: ParentProps) {
   const location = useLocation()
@@ -63,6 +63,10 @@ export default function App (props: ParentProps) {
             <h1>{state()?.worldName || 'Not in a world'}</h1>
           </div>
           <div class="bar-actions">
+            <md-assist-chip onClick={() => go('fleet')}>
+              <md-icon slot="icon">hub</md-icon>
+              {activeBot()}
+            </md-assist-chip>
             <md-assist-chip>
               <md-icon slot="icon">{chipIcon()}</md-icon>
               {chip()}

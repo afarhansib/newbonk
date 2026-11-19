@@ -78,7 +78,27 @@ interface HallState {
   lastError: string
 }
 
+interface ProfessionCount {
+  variant: number
+  name: string
+  rolls: number
+}
+
+interface GearTradeStat {
+  item: string
+  slot: number
+  count: number
+  pct: number
+  minEmeralds: number | null
+  medianEmeralds: number | null
+  maxEmeralds: number | null
+  avgEmeralds: number | null
+  topEnchants: Array<{ name: string; count: number; pct: number }>
+}
+
 interface TradeSurveyResponse {
+  selectedVariant: number | null
+  professions: ProfessionCount[]
   totalRolls: number
   totalEnchOffers: number
   avgEnchPerRoll: number
@@ -88,6 +108,7 @@ interface TradeSurveyResponse {
   lastT: string | null
   villagers: string[]
   books: BookStat[]
+  gearTrades: GearTradeStat[]
   families: FamilyStat[]
   slots: SlotStat[]
   otherTrades: OtherTrade[]
@@ -116,6 +137,7 @@ function formatDuration (ms: number) {
 export default function TradesScreen () {
   const [tab, setTab] = createSignal<TradeTab>('packer')
   const [data, setData] = createSignal<TradeSurveyResponse | null>(null)
+  const [selectedVariant, setSelectedVariant] = createSignal<number | null>(null)
   const [hall, setHall] = createSignal<HallState | null>(null)
   const [hallError, setHallError] = createSignal('')
   const [hallBusy, setHallBusy] = createSignal(false)
@@ -136,11 +158,14 @@ export default function TradesScreen () {
     'Sharpness 5'
   ])
 
-  async function load () {
+  async function load (variantOverride: number | null | undefined = undefined) {
+    const v = variantOverride === undefined ? selectedVariant() : variantOverride
+    if (variantOverride !== undefined) setSelectedVariant(v)
     setLoading(true)
     setError('')
     try {
-      const res = await api<TradeSurveyResponse>(token(), '/api/trade-survey')
+      const url = v != null ? `/api/trade-survey?variant=${encodeURIComponent(String(v))}` : '/api/trade-survey'
+      const res = await api<TradeSurveyResponse>(token(), url)
       setData(res)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load trade survey')
@@ -438,16 +463,78 @@ export default function TradesScreen () {
           {(d) => (
             <>
               <md-filled-card class="card">
-                <CardTitle title="Survey Overview" meta={formatDuration(d().durationMs)} />
+                <div class="card-head">
+                  <CardTitle title="Survey Overview" meta={formatDuration(d().durationMs)} />
+                  <Show when={d().professions?.length > 0}>
+                    <div class="seg-group">
+                      <button
+                        type="button"
+                        class={selectedVariant() == null ? 'seg-btn active' : 'seg-btn'}
+                        onClick={() => void load(null)}
+                      >
+                        All
+                      </button>
+                      <For each={d().professions}>
+                        {(p) => (
+                          <button
+                            type="button"
+                            class={selectedVariant() === p.variant ? 'seg-btn active' : 'seg-btn'}
+                            onClick={() => void load(p.variant)}
+                          >
+                            {p.name} ({p.rolls.toLocaleString()})
+                          </button>
+                        )}
+                      </For>
+                    </div>
+                  </Show>
+                </div>
                 <div class="metric-strip">
                   <div class="metric-tile"><span class="metric-lbl">Total Rolls</span><span class="metric-val mono">{d().totalRolls.toLocaleString()}</span></div>
-                  <div class="metric-tile"><span class="metric-lbl">Book Offers</span><span class="metric-val mono">{d().totalEnchOffers.toLocaleString()}</span></div>
-                  <div class="metric-tile"><span class="metric-lbl">Books / Roll</span><span class="metric-val mono">{d().avgEnchPerRoll}</span></div>
+                  <div class="metric-tile"><span class="metric-lbl">Enchanted Offers</span><span class="metric-val mono">{d().totalEnchOffers.toLocaleString()}</span></div>
+                  <div class="metric-tile"><span class="metric-lbl">Offers / Roll</span><span class="metric-val mono">{d().avgEnchPerRoll}</span></div>
                   <div class="metric-tile"><span class="metric-lbl">Roll Speed</span><span class="metric-val mono">{d().rollsPerHour}/hr</span></div>
-                  <div class="metric-tile"><span class="metric-lbl">Unique Books</span><span class="metric-val mono">{d().books.length}</span></div>
+                  <div class="metric-tile"><span class="metric-lbl">Unique Enchants</span><span class="metric-val mono">{d().books.length}</span></div>
                   <div class="metric-tile"><span class="metric-lbl">Families</span><span class="metric-val mono">{d().families.length}</span></div>
                 </div>
               </md-filled-card>
+
+              <Show when={d().gearTrades?.length > 0}>
+                <md-filled-card class="card">
+                  <CardTitle title="Enchanted Gear & Prices (Smiths)" meta={d().gearTrades.length} />
+                  <div class="trade-table-wrap short">
+                    <table class="trade-table">
+                      <thead>
+                        <tr>
+                          <th>Item</th>
+                          <th>Slot</th>
+                          <th>Seen</th>
+                          <th>Emeralds (Min–Med–Max)</th>
+                          <th>Top Starter Enchants</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <For each={d().gearTrades}>
+                          {(g) => (
+                            <tr>
+                              <td><strong>{g.item}</strong></td>
+                              <td class="mono muted">S{g.slot}</td>
+                              <td class="mono">{g.count} ({g.pct}%)</td>
+                              <td class="mono">{g.minEmeralds != null ? `${g.minEmeralds}–${g.medianEmeralds}–${g.maxEmeralds}` : '—'}</td>
+                              <td class="wrap-cell">
+                                <div class="book-pill-row">
+                                  <For each={g.topEnchants}>
+                                    {(e) => <span class="em-pill">{e.name} <b>{e.pct}%</b></span>}
+                                  </For>
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </For>
+                      </tbody>
+                    </table>
+                  </div>
+                </md-filled-card>
+              </Show>
 
               <md-filled-card class="card">
                 <div class="card-head">

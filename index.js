@@ -29,6 +29,7 @@ const { createBotSettings } = require('./lib/bot-settings')
 const { attachTradeReroller, clearRerollJob } = require('./lib/trade-reroller')
 const { createHallPacker } = require('./lib/hall-packer')
 const { createConnectionProfiles } = require('./lib/connection-profiles')
+const { createOrchestrator } = require('./lib/orchestrator')
 const { sendChat } = require('./lib/chat-send')
 
 loadDotEnv()
@@ -106,13 +107,31 @@ dashboard.setPanel({
   control: () => ({ desired: desired.get() }),
   logs: () => logger.tail()
 })
+const orchestrator = createOrchestrator(__dirname, {
+  log,
+  token: (process.env.DASHBOARD_TOKEN || '').trim(),
+  mainInfo: () => {
+    const s = dashboard.snapshot()
+    return {
+      host: s.host,
+      port: s.port,
+      username: s.username,
+      worldName: s.worldName,
+      status: s.status,
+      desired: desired.get(),
+      onlineSince: s.onlineSince
+    }
+  }
+})
 const dashboardServer = startDashboard(dashboard, {
   log,
   projectRoot: __dirname,
   hallPacker,
   connectionProfiles,
+  orchestrator,
   control: { start: () => startBot(), stop: () => stopBot(), restart: () => restartBot() }
 })
+orchestrator.startAllDesired()
 
 function touchActivity () {
   watchdog.touch()
@@ -494,6 +513,7 @@ attachGracefulShutdown({
   clearReconnectTimer,
   onShutdown: () => {
     watchdog.stop()
+    void orchestrator.shutdownAll()
     dashboardServer?.close()
     closeLog()
   }
