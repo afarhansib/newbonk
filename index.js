@@ -335,7 +335,10 @@ async function connect () {
   const syncOpts = { log, onActivity: touchActivity }
 
   attachClientReadyHandshake(client, syncOpts)
-  const movement = attachWorldSync(client, syncOpts)
+  const movement = attachWorldSync(client, {
+    ...syncOpts,
+    getBlockInfo: (x, y, z) => dashboard.worldQuery.getBlockInfo(x, y, z)
+  })
   const inventory = attachInventory(client, { log, version: () => client.version || version })
   dashboard.attach(client, { movement, inventory, log })
   const reroller = attachTradeReroller(client, {

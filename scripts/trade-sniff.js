@@ -53,6 +53,7 @@ const listenHost = process.env.LISTEN_HOST || '0.0.0.0'
 const listenPort = Number(process.env.LISTEN_PORT || 19140)
 const profile = process.env.SNIFF_PROFILE || 'relay'
 const sniffAll = process.env.SNIFF_ALL === '1'
+const sniffAuth = process.env.SNIFF_AUTH === '1'
 
 const profilesFolder = path.join(projectRoot, 'data', 'profiles', profile)
 fs.mkdirSync(profilesFolder, { recursive: true })
@@ -284,6 +285,14 @@ function onClientbound ({ name, params }) {
 function onServerbound ({ name, params }) {
   if (PACK_NAMES.has(name)) {
     printPack('C->S', name, params)
+    record('C->S', name, params)
+    return
+  }
+
+  if (sniffAuth && name === 'player_auth_input') {
+    if ((params.input_data || []).includes('start_jumping')) {
+      console.log(`${ts()} C->S player_auth_input (jump!)`)
+    }
     record('C->S', name, params)
     return
   }
