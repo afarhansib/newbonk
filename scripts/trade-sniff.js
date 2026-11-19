@@ -64,11 +64,11 @@ const out = fs.createWriteStream(outFile, { flags: 'a' })
 
 const CLIENTBOUND_ALWAYS = new Set([
   'update_trade', 'container_open', 'container_close', 'inventory_content',
-  'inventory_slot', 'item_stack_response', 'update_block'
+  'inventory_slot', 'item_stack_response', 'update_block', 'player_skin'
 ])
 const SERVERBOUND_ALWAYS = new Set([
   'inventory_transaction', 'interact', 'container_close', 'item_stack_request',
-  'player_action', 'complete_trade'
+  'player_action', 'complete_trade', 'player_skin'
 ])
 const VILLAGER_ENTITY_PACKETS = new Set([
   'set_entity_data', 'entity_event', 'remove_entity', 'mob_equipment', 'mob_armor_equipment'

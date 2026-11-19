@@ -26,6 +26,9 @@ const { createDashboardState } = require('./lib/dashboard-state')
 const { startDashboard } = require('./lib/dashboard-server')
 const { createDesiredState, readGamertag, writeGamertag } = require('./lib/bot-control')
 const { createBotSettings } = require('./lib/bot-settings')
+const { attachTradeReroller, clearRerollJob } = require('./lib/trade-reroller')
+const { createHallPacker } = require('./lib/hall-packer')
+const { sendChat } = require('./lib/chat-send')
 
 loadDotEnv()
 
@@ -89,6 +92,10 @@ const dashboard = createDashboardState({
   settings
 })
 const desired = createDesiredState(__dirname)
+const hallPacker = createHallPacker(__dirname, {
+  log,
+  onNote: (msg) => dashboard.note(msg)
+})
 dashboard.setPanel({
   control: () => ({ desired: desired.get() }),
   logs: () => logger.tail()
@@ -96,6 +103,7 @@ dashboard.setPanel({
 const dashboardServer = startDashboard(dashboard, {
   log,
   projectRoot: __dirname,
+  hallPacker,
   control: { start: () => startBot(), stop: () => stopBot(), restart: () => restartBot() }
 })
 
@@ -293,11 +301,29 @@ async function connect () {
   const movement = attachWorldSync(client, syncOpts)
   const inventory = attachInventory(client, { log, version: () => client.version || version })
   dashboard.attach(client, { movement, inventory, log })
+  const reroller = attachTradeReroller(client, {
+    log,
+    projectRoot: __dirname,
+    movement,
+    inventory,
+    worldQuery: dashboard.worldQuery,
+    version: () => client.version || version,
+    onUpdate: (msg) => dashboard.note(`[reroll] ${msg}`)
+  })
+  hallPacker.attach(client, {
+    movement,
+    reroller,
+    say: (msg) => {
+      try { sendChat(client, msg) } catch { /* ignore */ }
+    }
+  })
   attachChatCommands(client, {
     log,
     movement,
     settings,
     inventory,
+    reroller,
+    hallPacker,
     actions: dashboard.actions,
     onReply: (msg) => dashboard.note('[cmd] ' + msg)
   })
@@ -432,6 +458,8 @@ function startBot () {
 
 function stopBot () {
   desired.set('stopped')
+  clearRerollJob(__dirname)
+  hallPacker.pauseByUser()
   return haltSession()
 }
 

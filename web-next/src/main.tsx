@@ -4,7 +4,9 @@ import App from './App'
 import ChatScreen from './screens/Chat'
 import MapScreen from './screens/Map'
 import SettingsScreen from './screens/Settings'
+import SkinsScreen from './screens/Skins'
 import StatusScreen from './screens/Status'
+import TradesScreen from './screens/Trades'
 import './index.css'
 
 const root = document.getElementById('root')
@@ -15,6 +17,8 @@ if (root) {
       <Route path="/status" component={StatusScreen} />
       <Route path="/map" component={() => <MapScreen active />} />
       <Route path="/chat" component={ChatScreen} />
+      <Route path="/trades" component={TradesScreen} />
+      <Route path="/skins" component={SkinsScreen} />
       <Route path="/settings" component={SettingsScreen} />
       <Route path="/about" component={() => <Navigate href="/settings" />} />
       <Route path="*404" component={() => <Navigate href="/status" />} />

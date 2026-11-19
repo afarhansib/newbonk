@@ -1,4 +1,5 @@
 import { createEffect, createSignal } from 'solid-js'
+import { useNavigate } from '@solidjs/router'
 import '@material/web/switch/switch.js'
 import AboutDialog from '../components/AboutDialog'
 import CardTitle from '../components/CardTitle'
@@ -14,6 +15,7 @@ function commandSummary () {
 }
 
 export default function SettingsScreen () {
+  const navigate = useNavigate()
   const [master, setMaster] = createSignal('')
   const [prefix, setPrefix] = createSignal('!')
   const [error, setError] = createSignal('')
@@ -149,6 +151,14 @@ export default function SettingsScreen () {
             }}
           />
         </label>
+      </md-filled-card>
+
+      <md-filled-card class="card">
+        <CardTitle title="Skin Catalog" />
+        <p class="muted">Browse captured skins with full 3D Bedrock custom geometry previews.</p>
+        <div class="row">
+          <md-filled-tonal-button onClick={() => navigate('/skins')}>Open Skins</md-filled-tonal-button>
+        </div>
       </md-filled-card>
 
       <md-filled-card class="card">
