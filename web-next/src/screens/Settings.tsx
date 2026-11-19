@@ -1,11 +1,36 @@
-import { createEffect, createSignal } from 'solid-js'
+import { createEffect, createSignal, For, onMount, Show } from 'solid-js'
 import { useNavigate } from '@solidjs/router'
+import '@material/web/dialog/dialog.js'
+import '@material/web/button/text-button.js'
 import '@material/web/switch/switch.js'
+import { api } from '../api'
 import AboutDialog from '../components/AboutDialog'
 import CardTitle from '../components/CardTitle'
 import { submitFormOnEnter } from '../form-enter'
 import { pixelChat, setPixelChat } from '../prefs'
-import { postJson, state } from '../store'
+import { postJson, state, token } from '../store'
+
+interface ServerProfile {
+  id: string
+  name: string
+  host: string
+  port: number
+  transport: 'nethernet' | 'raknet'
+  offline: boolean
+}
+
+interface AccountProfile {
+  id: string
+  username: string
+  authProfile: string
+}
+
+interface ProfilesState {
+  servers: ServerProfile[]
+  accounts: AccountProfile[]
+  activeServerId: string
+  activeAccountId: string
+}
 
 function commandSummary () {
   const settings = state()?.settings
@@ -20,8 +45,47 @@ export default function SettingsScreen () {
   const [prefix, setPrefix] = createSignal('!')
   const [error, setError] = createSignal('')
   const [aboutOpen, setAboutOpen] = createSignal(false)
+  const [profiles, setProfiles] = createSignal<ProfilesState | null>(null)
+  const [selServer, setSelServer] = createSignal('')
+  const [selAccount, setSelAccount] = createSignal('')
+  const [profBusy, setProfBusy] = createSignal(false)
+  const [profMsg, setProfMsg] = createSignal('')
+  const [newSrvName, setNewSrvName] = createSignal('')
+  const [newSrvHost, setNewSrvHost] = createSignal('')
+  const [newSrvPort, setNewSrvPort] = createSignal('19132')
+  const [newSrvTransport, setNewSrvTransport] = createSignal<'nethernet' | 'raknet'>('nethernet')
+  const [newAccName, setNewAccName] = createSignal('')
+  const [addServerOpen, setAddServerOpen] = createSignal(false)
+  const [addAccountOpen, setAddAccountOpen] = createSignal(false)
   let shownMaster = ''
   let shownPrefix = '!'
+
+  async function loadProfiles () {
+    try {
+      const res = await api<ProfilesState>(token(), '/api/profiles')
+      setProfiles(res)
+      setSelServer(res.activeServerId)
+      setSelAccount(res.activeAccountId)
+    } catch { /* ignore */ }
+  }
+
+  onMount(() => { void loadProfiles() })
+
+  async function profileAction (body: Record<string, unknown>, okText: string) {
+    setProfBusy(true)
+    setProfMsg('')
+    try {
+      const res = await postJson('/api/profiles', body) as ProfilesState
+      setProfiles(res)
+      setSelServer(res.activeServerId)
+      setSelAccount(res.activeAccountId)
+      setProfMsg(okText)
+    } catch (err) {
+      setProfMsg(err instanceof Error ? err.message : 'Profile update failed')
+    } finally {
+      setProfBusy(false)
+    }
+  }
 
   createEffect(() => {
     const settings = state()?.settings
@@ -59,6 +123,199 @@ export default function SettingsScreen () {
 
   return (
     <div class="settings-screen">
+      <Show when={profiles()}>
+        {(p) => {
+          const dirty = () => selServer() !== p().activeServerId || selAccount() !== p().activeAccountId
+          return (
+            <md-filled-card class="card">
+              <div class="card-head">
+                <div>
+                  <CardTitle title="Connection Profile" />
+                </div>
+                <div class="card-head-actions">
+                  <md-filled-button
+                    disabled={profBusy()}
+                    onClick={() => void profileAction({ action: 'select', serverId: selServer(), accountId: selAccount(), reconnect: true }, 'Switched profile & reconnecting…')}
+                  >
+                    {dirty() ? 'Switch & Reconnect' : 'Reconnect'}
+                  </md-filled-button>
+                </div>
+              </div>
+
+              <div class="profile-sections">
+                <div class="profile-section">
+                  <div class="profile-section-head">
+                    <span class="profile-section-label">Servers</span>
+                    <md-filled-tonal-button onClick={() => setAddServerOpen(true)}>+ Add Server</md-filled-tonal-button>
+                  </div>
+                  <div class="profile-tile-grid">
+                    <For each={p().servers}>
+                      {(s) => {
+                        const selected = () => selServer() === s.id
+                        const live = () => p().activeServerId === s.id
+                        return (
+                          <div
+                            class={selected() ? 'profile-tile selected' : 'profile-tile'}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => setSelServer(s.id)}
+                          >
+                            <div class="profile-tile-main">
+                              <div class="profile-tile-title">
+                                <strong>{s.name}</strong>
+                                <Show when={live()}><span class="profile-badge live">Active</span></Show>
+                              </div>
+                              <span class="mono muted profile-tile-sub">{s.host}:{s.port} · {s.transport}</span>
+                            </div>
+                            <Show when={p().servers.length > 1}>
+                              <md-icon-button
+                                aria-label={`Delete ${s.name}`}
+                                disabled={profBusy()}
+                                onClick={(e: MouseEvent) => {
+                                  e.stopPropagation()
+                                  void profileAction({ action: 'delete_server', id: s.id }, `Removed ${s.name}`)
+                                }}
+                              >
+                                <md-icon>delete</md-icon>
+                              </md-icon-button>
+                            </Show>
+                          </div>
+                        )
+                      }}
+                    </For>
+                  </div>
+                </div>
+
+                <div class="profile-section">
+                  <div class="profile-section-head">
+                    <span class="profile-section-label">Accounts</span>
+                    <md-filled-tonal-button onClick={() => setAddAccountOpen(true)}>+ Add Account</md-filled-tonal-button>
+                  </div>
+                  <div class="profile-chip-grid">
+                    <For each={p().accounts}>
+                      {(a) => {
+                        const selected = () => selAccount() === a.id
+                        const live = () => p().activeAccountId === a.id
+                        return (
+                          <div
+                            class={selected() ? 'profile-tile compact selected' : 'profile-tile compact'}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => setSelAccount(a.id)}
+                          >
+                            <md-icon class="profile-acc-icon">person</md-icon>
+                            <div class="profile-tile-main">
+                              <div class="profile-tile-title">
+                                <strong>{a.username}</strong>
+                                <Show when={live()}><span class="profile-badge live">Active</span></Show>
+                              </div>
+                            </div>
+                            <Show when={p().accounts.length > 1}>
+                              <md-icon-button
+                                aria-label={`Delete ${a.username}`}
+                                disabled={profBusy()}
+                                onClick={(e: MouseEvent) => {
+                                  e.stopPropagation()
+                                  void profileAction({ action: 'delete_account', id: a.id }, `Removed ${a.username}`)
+                                }}
+                              >
+                                <md-icon>close</md-icon>
+                              </md-icon-button>
+                            </Show>
+                          </div>
+                        )
+                      }}
+                    </For>
+                  </div>
+                </div>
+              </div>
+
+              <Show when={profMsg()}><p class="muted profile-msg">{profMsg()}</p></Show>
+
+              <md-dialog prop:open={addServerOpen()} on:closed={() => setAddServerOpen(false)}>
+                <div slot="headline">Add Server</div>
+                <div slot="content" class="profile-dialog-form">
+                  <md-outlined-text-field
+                    label="Label (optional)"
+                    value={newSrvName()}
+                    onInput={(e: Event) => setNewSrvName((e.currentTarget as HTMLInputElement).value)}
+                  />
+                  <md-outlined-text-field
+                    label="Host"
+                    placeholder="play.example.com"
+                    value={newSrvHost()}
+                    onInput={(e: Event) => setNewSrvHost((e.currentTarget as HTMLInputElement).value)}
+                  />
+                  <md-outlined-text-field
+                    label="Port"
+                    type="number"
+                    value={newSrvPort()}
+                    onInput={(e: Event) => setNewSrvPort((e.currentTarget as HTMLInputElement).value)}
+                  />
+                  <div class="seg-group">
+                    <button
+                      type="button"
+                      class={newSrvTransport() === 'nethernet' ? 'seg-btn active' : 'seg-btn'}
+                      onClick={() => setNewSrvTransport('nethernet')}
+                    >
+                      Nethernet
+                    </button>
+                    <button
+                      type="button"
+                      class={newSrvTransport() === 'raknet' ? 'seg-btn active' : 'seg-btn'}
+                      onClick={() => setNewSrvTransport('raknet')}
+                    >
+                      RakNet
+                    </button>
+                  </div>
+                </div>
+                <div slot="actions">
+                  <md-text-button onClick={() => setAddServerOpen(false)}>Cancel</md-text-button>
+                  <md-filled-button
+                    disabled={profBusy() || !newSrvHost().trim()}
+                    onClick={() => {
+                      const host = newSrvHost().trim()
+                      const port = Number(newSrvPort()) || 19132
+                      const name = newSrvName().trim()
+                      setNewSrvName('')
+                      setNewSrvHost('')
+                      setAddServerOpen(false)
+                      void profileAction({ action: 'add_server', name, host, port, transport: newSrvTransport() }, `Added server ${host}:${port}`)
+                    }}
+                  >
+                    Add
+                  </md-filled-button>
+                </div>
+              </md-dialog>
+
+              <md-dialog prop:open={addAccountOpen()} on:closed={() => setAddAccountOpen(false)}>
+                <div slot="headline">Add Account</div>
+                <div slot="content" class="profile-dialog-form">
+                  <md-outlined-text-field
+                    label="Profile / Gamertag label"
+                    value={newAccName()}
+                    onInput={(e: Event) => setNewAccName((e.currentTarget as HTMLInputElement).value)}
+                  />
+                </div>
+                <div slot="actions">
+                  <md-text-button onClick={() => setAddAccountOpen(false)}>Cancel</md-text-button>
+                  <md-filled-button
+                    disabled={profBusy() || !newAccName().trim()}
+                    onClick={() => {
+                      const u = newAccName().trim()
+                      setNewAccName('')
+                      setAddAccountOpen(false)
+                      void profileAction({ action: 'add_account', username: u, authProfile: u }, `Added account ${u}`)
+                    }}
+                  >
+                    Add
+                  </md-filled-button>
+                </div>
+              </md-dialog>
+            </md-filled-card>
+          )
+        }}
+      </Show>
       <md-filled-card class="card">
         <CardTitle title="Log" />
         <pre class="control-log">{state()?.logs?.length ? state()!.logs.map((line) => line.text).join('\n') : 'Waiting for the bot.'}</pre>

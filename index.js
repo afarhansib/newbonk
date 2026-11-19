@@ -28,6 +28,7 @@ const { createDesiredState, readGamertag, writeGamertag } = require('./lib/bot-c
 const { createBotSettings } = require('./lib/bot-settings')
 const { attachTradeReroller, clearRerollJob } = require('./lib/trade-reroller')
 const { createHallPacker } = require('./lib/hall-packer')
+const { createConnectionProfiles } = require('./lib/connection-profiles')
 const { sendChat } = require('./lib/chat-send')
 
 loadDotEnv()
@@ -36,15 +37,20 @@ const logger = createLogger(__dirname)
 const { log, alert, close: closeLog } = logger
 const reconnectPolicy = createReconnectPolicy()
 
-const host = process.env.HOST || '127.0.0.1'
-const port = Number(process.env.PORT || 19214)
-const username = process.env.USERNAME
-const offline = process.env.OFFLINE === 'true'
+const connectionProfiles = createConnectionProfiles(__dirname, { log })
+const initialActive = connectionProfiles.getActive()
+let host = initialActive.host
+let port = initialActive.port
+let username = initialActive.username
+let offline = initialActive.offline
 let version = process.env.VERSION || undefined
-const transport = (process.env.TRANSPORT || 'nethernet').toLowerCase()
+let transport = initialActive.transport
 const pingTimeout = Number(process.env.PING_TIMEOUT || 10000)
 const connectTimeout = Number(process.env.CONNECT_TIMEOUT || 20000)
 const raknetBackend = process.env.RAKNET_BACKEND || 'raknet-native'
+
+if (initialActive.authProfile) process.env.AUTH_PROFILE = initialActive.authProfile
+if (initialActive.username) process.env.USERNAME = initialActive.username
 
 let profilesFolder
 try {
@@ -104,6 +110,7 @@ const dashboardServer = startDashboard(dashboard, {
   log,
   projectRoot: __dirname,
   hallPacker,
+  connectionProfiles,
   control: { start: () => startBot(), stop: () => stopBot(), restart: () => restartBot() }
 })
 
@@ -161,6 +168,17 @@ async function connect () {
     dashboard.setStatus('offline')
     return
   }
+  const active = connectionProfiles.getActive()
+  host = active.host
+  port = active.port
+  username = active.username
+  offline = active.offline
+  transport = active.transport
+  version = process.env.VERSION || undefined
+  process.env.AUTH_PROFILE = active.authProfile || active.username
+  process.env.USERNAME = active.username
+  profilesFolder = ensureProfilesFolder(resolveProfilesFolder(__dirname))
+  dashboard.setTarget({ host, port, username })
   try {
     await loadVanillaLang(__dirname, log)
   } catch (err) {

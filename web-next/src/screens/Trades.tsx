@@ -1,4 +1,6 @@
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import '@material/web/dialog/dialog.js'
+import '@material/web/button/text-button.js'
 import { api } from '../api'
 import CardTitle from '../components/CardTitle'
 import NavIcon from '../components/NavIcon'
@@ -48,13 +50,6 @@ interface OtherTrade {
   pct: number
 }
 
-interface RecentRoll {
-  t: string
-  attempt: number
-  villagerId: string
-  books: Array<{ slot: number; emeralds: number; ench: string }>
-}
-
 interface HallLocked {
   bayIndex: number
   villagerId: string
@@ -96,10 +91,19 @@ interface TradeSurveyResponse {
   families: FamilyStat[]
   slots: SlotStat[]
   otherTrades: OtherTrade[]
-  recentRolls: RecentRoll[]
 }
 
+type TradeTab = 'packer' | 'survey' | 'planner'
 type SortKey = 'prob' | 'slot1' | 'minEm' | 'avgEm' | 'name'
+
+const STATUS_LABELS: Record<HallState['status'], string> = {
+  idle: 'Idle',
+  running: 'Running',
+  paused_batch: 'Batch Complete',
+  paused_user: 'Paused',
+  paused_lock_failed: 'Needs Manual Lock',
+  completed: 'Completed'
+}
 
 function formatDuration (ms: number) {
   if (!ms) return '0m'
@@ -110,10 +114,12 @@ function formatDuration (ms: number) {
 }
 
 export default function TradesScreen () {
+  const [tab, setTab] = createSignal<TradeTab>('packer')
   const [data, setData] = createSignal<TradeSurveyResponse | null>(null)
   const [hall, setHall] = createSignal<HallState | null>(null)
   const [hallError, setHallError] = createSignal('')
   const [hallBusy, setHallBusy] = createSignal(false)
+  const [cfgOpen, setCfgOpen] = createSignal(false)
   const [loading, setLoading] = createSignal(false)
   const [error, setError] = createSignal('')
   const [search, setSearch] = createSignal('')
@@ -209,7 +215,7 @@ export default function TradesScreen () {
 
   const planStats = createMemo(() => {
     const d = data()
-    if (!d || !d.totalRolls) return { combinedPct: 0, expectedRolls: 0, estMinutes: 0, items: [] as BookStat[] }
+    if (!d || !d.totalRolls) return { combinedPct: 0, expectedRolls: 0, estMinutes: 0 }
     const byKey = new Map(d.books.map((b) => [b.key, b]))
     const items = planned().map((k) => byKey.get(k)).filter(Boolean) as BookStat[]
     const combinedPct = items.reduce((sum, b) => sum + (slot1Only() ? b.slot1ProbPct : b.rollProbPct), 0)
@@ -218,8 +224,7 @@ export default function TradesScreen () {
     return {
       combinedPct: Number(combinedPct.toFixed(2)),
       expectedRolls: Number(expectedRolls.toFixed(1)),
-      estMinutes: Number(estMinutes.toFixed(1)),
-      items
+      estMinutes: Number(estMinutes.toFixed(1))
     }
   })
 
@@ -229,17 +234,39 @@ export default function TradesScreen () {
 
   return (
     <div class="trades-screen">
-      <div class="trades-grid">
-        <Show when={hall()}>
+      <div class="trades-topbar">
+        <div class="seg-group" role="tablist" aria-label="Trade views">
+          <button type="button" role="tab" class={tab() === 'packer' ? 'seg-btn active' : 'seg-btn'} onClick={() => setTab('packer')}>
+            Hall Packer
+          </button>
+          <button type="button" role="tab" class={tab() === 'survey' ? 'seg-btn active' : 'seg-btn'} onClick={() => setTab('survey')}>
+            Survey ({data()?.totalRolls?.toLocaleString() || '0'})
+          </button>
+          <button type="button" role="tab" class={tab() === 'planner' ? 'seg-btn active' : 'seg-btn'} onClick={() => setTab('planner')}>
+            Planner ({planned().length})
+          </button>
+        </div>
+        <md-filled-tonal-button onClick={() => { void load(); void loadHall() }} disabled={loading()}>
+          <NavIcon name="refresh" slot="icon" />
+          {loading() ? 'Refreshing…' : 'Refresh'}
+        </md-filled-tonal-button>
+      </div>
+
+      <Show when={tab() === 'packer'}>
+        <Show when={hall()} fallback={<md-filled-card class="card"><p class="muted">Loading hall packer…</p></md-filled-card>}>
           {(h) => {
             const remSet = () => new Set(h().remaining)
             const isRunning = () => h().status === 'running'
+            const packedCount = () => h().allBooks.length - h().remaining.length
             return (
-              <md-filled-card class="card trades-wide">
-                <div class="card-body">
-                  <div class="trades-head">
-                    <CardTitle title={`Trading Hall Packer (${h().status})`} />
-                    <div class="trades-filters">
+              <>
+                <md-filled-card class="card">
+                  <div class="card-head">
+                    <div class="hall-title-row">
+                      <CardTitle title="Trading Hall Packer" />
+                      <span class={`status-pill ${h().status}`}>{STATUS_LABELS[h().status]}</span>
+                    </div>
+                    <div class="card-head-actions">
                       <Show when={!isRunning()} fallback={
                         <md-filled-tonal-button onClick={() => void hallAction('pause')} disabled={hallBusy()}>
                           <NavIcon name="stop" slot="icon" />
@@ -255,333 +282,319 @@ export default function TradesScreen () {
                           Mark Locked &amp; Next
                         </md-filled-tonal-button>
                       </Show>
-                      <md-filled-tonal-button onClick={() => void hallAction('skip')} disabled={hallBusy() || isRunning()}>
-                        Skip Bay
-                      </md-filled-tonal-button>
-                      <md-filled-tonal-button onClick={() => void hallAction('reset')} disabled={hallBusy() || isRunning()}>
-                        Reset
-                      </md-filled-tonal-button>
+                      <md-icon-button aria-label="Configure Hall" disabled={isRunning()} onClick={() => setCfgOpen(true)}>
+                        <md-icon>tune</md-icon>
+                      </md-icon-button>
                     </div>
                   </div>
 
                   <Show when={hallError()}><p class="error">{hallError()}</p></Show>
                   <Show when={h().lastError}><p class="error">{h().lastError}</p></Show>
 
-                  <div class="kpi-row">
-                    <div class="kpi"><span class="kpi-val">{h().locked.length} / {h().config.maxVillagers}</span><span class="kpi-lbl">Villagers</span></div>
-                    <div class="kpi"><span class="kpi-val">{h().allBooks.length - h().remaining.length} / {h().allBooks.length}</span><span class="kpi-lbl">Books Packed</span></div>
-                    <div class="kpi"><span class="kpi-val">{h().batchCount} / {h().config.pauseEvery || '∞'}</span><span class="kpi-lbl">Batch</span></div>
-                    <div class="kpi"><span class="kpi-val">{h().requiredNow}+</span><span class="kpi-lbl">Need Hits Now</span></div>
-                    <div class="kpi"><span class="kpi-val">{h().currentBayAttempts}</span><span class="kpi-lbl">Bay Rolls</span></div>
-                    <div class="kpi"><span class="kpi-val">{h().totalAttempts}</span><span class="kpi-lbl">Total Rolls</span></div>
-                  </div>
-
-                  <div class="trades-filters">
-                    <label class="trade-check">
-                      Dir
-                      <select
-                        class="trade-select"
-                        value={h().config.direction}
-                        disabled={isRunning()}
-                        onChange={(e) => void hallAction('config', { direction: e.currentTarget.value })}
-                      >
-                        <option value="right">Right</option>
-                        <option value="left">Left</option>
-                      </select>
-                    </label>
-                    <label class="trade-check">
-                      Spacing
-                      <select
-                        class="trade-select"
-                        value={String(h().config.stepBlocks)}
-                        disabled={isRunning()}
-                        onChange={(e) => void hallAction('config', { stepBlocks: Number(e.currentTarget.value) })}
-                      >
-                        <option value="1">1 block</option>
-                        <option value="2">2 blocks</option>
-                      </select>
-                    </label>
-                    <label class="trade-check">
-                      Max Em
-                      <input
-                        class="trade-search"
-                        style={{ width: '64px' }}
-                        type="number"
-                        value={h().config.maxEmeralds}
-                        disabled={isRunning()}
-                        onChange={(e) => void hallAction('config', { maxEmeralds: Number(e.currentTarget.value) })}
-                      />
-                    </label>
-                    <label class="trade-check">
-                      Target V
-                      <input
-                        class="trade-search"
-                        style={{ width: '64px' }}
-                        type="number"
-                        value={h().config.maxVillagers}
-                        disabled={isRunning()}
-                        onChange={(e) => void hallAction('config', { maxVillagers: Number(e.currentTarget.value) })}
-                      />
-                    </label>
-                    <label class="trade-check">
-                      Pause Every
-                      <input
-                        class="trade-search"
-                        style={{ width: '64px' }}
-                        type="number"
-                        value={h().config.pauseEvery}
-                        disabled={isRunning()}
-                        onChange={(e) => void hallAction('config', { pauseEvery: Number(e.currentTarget.value) })}
-                      />
-                    </label>
-                  </div>
-
-                  <div class="hall-books">
-                    <For each={h().allBooks}>
-                      {(book) => {
-                        const done = () => !remSet().has(book)
-                        return <span class={done() ? 'hall-book done' : 'hall-book'}>{book}</span>
-                      }}
-                    </For>
-                  </div>
-
-                  <Show when={h().locked.length > 0}>
-                    <div class="trade-table-wrap short">
-                      <table class="trade-table">
-                        <thead>
-                          <tr><th>Bay</th><th>Villager</th><th>Books</th><th>Locked Via</th><th>Rolls</th></tr>
-                        </thead>
-                        <tbody>
-                          <For each={h().locked}>
-                            {(row) => (
-                              <tr>
-                                <td class="mono">#{row.bayIndex}</td>
-                                <td class="mono">{row.villagerId || '—'}</td>
-                                <td>{row.books.map((b) => `${b.key} (${b.emeralds}em)`).join(', ')}</td>
-                                <td class="muted">{row.lockTrade}</td>
-                                <td class="mono">{row.attempts}</td>
-                              </tr>
-                            )}
-                          </For>
-                        </tbody>
-                      </table>
+                  <div class="hall-progress-grid">
+                    <div class="hall-prog-block">
+                      <div class="hall-prog-label">
+                        <span>Books Packed</span>
+                        <strong class="mono">{packedCount()} / {h().allBooks.length}</strong>
+                      </div>
+                      <md-linear-progress prop:value={packedCount()} prop:max={Math.max(1, h().allBooks.length)} />
                     </div>
-                  </Show>
+                    <div class="hall-prog-block">
+                      <div class="hall-prog-label">
+                        <span>Villagers Locked</span>
+                        <strong class="mono">{h().locked.length} / {h().config.maxVillagers}</strong>
+                      </div>
+                      <md-linear-progress prop:value={h().locked.length} prop:max={Math.max(1, h().config.maxVillagers)} />
+                    </div>
+                  </div>
+
+                  <div class="metric-strip">
+                    <div class="metric-tile">
+                      <span class="metric-lbl">Batch Progress</span>
+                      <span class="metric-val mono">{h().batchCount} / {h().config.pauseEvery || '∞'}</span>
+                    </div>
+                    <div class="metric-tile">
+                      <span class="metric-lbl">Need Hits Now</span>
+                      <span class="metric-val mono">{h().requiredNow}+ books</span>
+                    </div>
+                    <div class="metric-tile">
+                      <span class="metric-lbl">Current Bay</span>
+                      <span class="metric-val mono">{h().currentBayAttempts} rolls</span>
+                    </div>
+                    <div class="metric-tile">
+                      <span class="metric-lbl">Total Rolls</span>
+                      <span class="metric-val mono">{h().totalAttempts.toLocaleString()}</span>
+                    </div>
+                    <div class="metric-tile">
+                      <span class="metric-lbl">Rule</span>
+                      <span class="metric-val mono">≤{h().config.maxEmeralds}em · {h().config.direction} {h().config.stepBlocks}b</span>
+                    </div>
+                  </div>
+
+                  <div class="row" style={{ 'margin-top': '12px' }}>
+                    <md-filled-tonal-button onClick={() => void hallAction('skip')} disabled={hallBusy() || isRunning()}>
+                      Skip Bay
+                    </md-filled-tonal-button>
+                    <md-text-button onClick={() => void hallAction('reset')} disabled={hallBusy() || isRunning()}>
+                      Reset Progress
+                    </md-text-button>
+                  </div>
+                </md-filled-card>
+
+                <div class="trades-grid">
+                  <md-filled-card class="card">
+                    <CardTitle title="39 Max-Level Books" meta={`${packedCount()}/${h().allBooks.length}`} />
+                    <div class="hall-books">
+                      <For each={h().allBooks}>
+                        {(book) => {
+                          const done = () => !remSet().has(book)
+                          return (
+                            <span class={done() ? 'hall-book done' : 'hall-book'}>
+                              <Show when={done()}><md-icon class="book-check">check</md-icon></Show>
+                              {book}
+                            </span>
+                          )
+                        }}
+                      </For>
+                    </div>
+                  </md-filled-card>
+
+                  <md-filled-card class="card">
+                    <CardTitle title="Locked Villagers" meta={h().locked.length} />
+                    <Show when={h().locked.length > 0} fallback={<p class="empty">No villagers locked yet.</p>}>
+                      <div class="trade-table-wrap short">
+                        <table class="trade-table">
+                          <thead>
+                            <tr><th>Bay</th><th>Books</th><th>Rolls</th></tr>
+                          </thead>
+                          <tbody>
+                            <For each={[...h().locked].reverse()}>
+                              {(row) => (
+                                <tr>
+                                  <td class="mono"><strong>#{row.bayIndex}</strong></td>
+                                  <td class="wrap-cell">
+                                    <div class="book-pill-row">
+                                      <For each={row.books}>
+                                        {(b) => <span class="em-pill">{b.key} <b>{b.emeralds}em</b></span>}
+                                      </For>
+                                    </div>
+                                  </td>
+                                  <td class="mono muted">{row.attempts}</td>
+                                </tr>
+                              )}
+                            </For>
+                          </tbody>
+                        </table>
+                      </div>
+                    </Show>
+                  </md-filled-card>
                 </div>
-              </md-filled-card>
+
+                <md-dialog prop:open={cfgOpen()} on:closed={() => setCfgOpen(false)}>
+                  <div slot="headline">Hall Configuration</div>
+                  <div slot="content" class="profile-dialog-form">
+                    <span class="profile-section-label">Walk Direction</span>
+                    <div class="seg-group">
+                      <button type="button" class={h().config.direction === 'right' ? 'seg-btn active' : 'seg-btn'} onClick={() => void hallAction('config', { direction: 'right' })}>Right</button>
+                      <button type="button" class={h().config.direction === 'left' ? 'seg-btn active' : 'seg-btn'} onClick={() => void hallAction('config', { direction: 'left' })}>Left</button>
+                    </div>
+                    <span class="profile-section-label">Bay Spacing</span>
+                    <div class="seg-group">
+                      <button type="button" class={h().config.stepBlocks === 1 ? 'seg-btn active' : 'seg-btn'} onClick={() => void hallAction('config', { stepBlocks: 1 })}>1 Block</button>
+                      <button type="button" class={h().config.stepBlocks === 2 ? 'seg-btn active' : 'seg-btn'} onClick={() => void hallAction('config', { stepBlocks: 2 })}>2 Blocks</button>
+                    </div>
+                    <md-outlined-text-field
+                      label="Max Emeralds"
+                      type="number"
+                      value={String(h().config.maxEmeralds)}
+                      onChange={(e: Event) => void hallAction('config', { maxEmeralds: Number((e.currentTarget as HTMLInputElement).value) })}
+                    />
+                    <md-outlined-text-field
+                      label="Target Villagers"
+                      type="number"
+                      value={String(h().config.maxVillagers)}
+                      onChange={(e: Event) => void hallAction('config', { maxVillagers: Number((e.currentTarget as HTMLInputElement).value) })}
+                    />
+                    <md-outlined-text-field
+                      label="Pause Every N Villagers (0 = off)"
+                      type="number"
+                      value={String(h().config.pauseEvery)}
+                      onChange={(e: Event) => void hallAction('config', { pauseEvery: Number((e.currentTarget as HTMLInputElement).value) })}
+                    />
+                  </div>
+                  <div slot="actions">
+                    <md-filled-button onClick={() => setCfgOpen(false)}>Done</md-filled-button>
+                  </div>
+                </md-dialog>
+              </>
             )
           }}
         </Show>
+      </Show>
 
-        <md-filled-card class="card trades-wide">
-          <div class="card-body">
-            <div class="trades-head">
-              <CardTitle title="Trade Survey Analysis" />
-              <md-filled-tonal-button onClick={() => void load()} disabled={loading()}>
-                <NavIcon name="refresh" slot="icon" />
-                {loading() ? 'Loading…' : 'Refresh'}
-              </md-filled-tonal-button>
-            </div>
-            <Show when={error()}><p class="error">{error()}</p></Show>
-            <Show when={data()} fallback={<p class="muted">Loading survey data…</p>}>
-              {(d) => (
-                <div class="kpi-row">
-                  <div class="kpi"><span class="kpi-val">{d().totalRolls.toLocaleString()}</span><span class="kpi-lbl">Total Rolls</span></div>
-                  <div class="kpi"><span class="kpi-val">{d().totalEnchOffers.toLocaleString()}</span><span class="kpi-lbl">Book Offers</span></div>
-                  <div class="kpi"><span class="kpi-val">{d().avgEnchPerRoll}</span><span class="kpi-lbl">Books / Roll</span></div>
-                  <div class="kpi"><span class="kpi-val">{d().rollsPerHour}/hr</span><span class="kpi-lbl">Roll Speed</span></div>
-                  <div class="kpi"><span class="kpi-val">{formatDuration(d().durationMs)}</span><span class="kpi-lbl">Run Time</span></div>
-                  <div class="kpi"><span class="kpi-val">{d().books.length}</span><span class="kpi-lbl">Unique Books</span></div>
-                  <div class="kpi"><span class="kpi-val">{d().families.length}</span><span class="kpi-lbl">Enchant Types</span></div>
+      <Show when={tab() === 'survey'}>
+        <Show when={error()}><p class="error">{error()}</p></Show>
+        <Show when={data()} fallback={<md-filled-card class="card"><p class="muted">Loading survey data…</p></md-filled-card>}>
+          {(d) => (
+            <>
+              <md-filled-card class="card">
+                <CardTitle title="Survey Overview" meta={formatDuration(d().durationMs)} />
+                <div class="metric-strip">
+                  <div class="metric-tile"><span class="metric-lbl">Total Rolls</span><span class="metric-val mono">{d().totalRolls.toLocaleString()}</span></div>
+                  <div class="metric-tile"><span class="metric-lbl">Book Offers</span><span class="metric-val mono">{d().totalEnchOffers.toLocaleString()}</span></div>
+                  <div class="metric-tile"><span class="metric-lbl">Books / Roll</span><span class="metric-val mono">{d().avgEnchPerRoll}</span></div>
+                  <div class="metric-tile"><span class="metric-lbl">Roll Speed</span><span class="metric-val mono">{d().rollsPerHour}/hr</span></div>
+                  <div class="metric-tile"><span class="metric-lbl">Unique Books</span><span class="metric-val mono">{d().books.length}</span></div>
+                  <div class="metric-tile"><span class="metric-lbl">Families</span><span class="metric-val mono">{d().families.length}</span></div>
                 </div>
-              )}
-            </Show>
-          </div>
-        </md-filled-card>
+              </md-filled-card>
 
-        <Show when={data() && data()!.totalRolls > 0}>
-          <md-filled-card class="card">
-            <div class="card-body">
-              <CardTitle title="Trade Slots (Tier 1–5)" />
-              <div class="slot-bars">
-                <For each={data()!.slots}>
-                  {(s) => (
-                    <div class="slot-row">
-                      <span class="mono slot-name">Slot {s.slot}</span>
-                      <div class="bar-track">
-                        <div class="bar-fill" style={{ width: `${s.enchPct}%` }} />
-                      </div>
-                      <span class="mono slot-pct">{s.enchPct}% book</span>
-                      <span class="muted slot-top">
-                        {s.topItems[0] ? s.topItems[0].label : 'Enchanted Book'}
-                      </span>
-                    </div>
-                  )}
-                </For>
-              </div>
-            </div>
-          </md-filled-card>
-
-          <md-filled-card class="card">
-            <div class="card-body">
-              <CardTitle title="Hall Planner (Selected Wishlist)" />
-              <div class="kpi-row">
-                <div class="kpi">
-                  <span class="kpi-val">{planStats().combinedPct}%</span>
-                  <span class="kpi-lbl">{slot1Only() ? 'Slot 1 Hit / Roll' : 'Any-Slot Hit / Roll'}</span>
+              <md-filled-card class="card">
+                <div class="card-head">
+                  <CardTitle title="Enchanted Books" meta={filteredBooks().length} />
+                  <div class="seg-group">
+                    <button type="button" class={!slot1Only() && !maxLvlOnly() ? 'seg-btn active' : 'seg-btn'} onClick={() => { setSlot1Only(false); setMaxLvlOnly(false) }}>All</button>
+                    <button type="button" class={maxLvlOnly() ? 'seg-btn active' : 'seg-btn'} onClick={() => setMaxLvlOnly((v) => !v)}>Max Level</button>
+                    <button type="button" class={slot1Only() ? 'seg-btn active' : 'seg-btn'} onClick={() => setSlot1Only((v) => !v)}>Slot 1</button>
+                  </div>
                 </div>
-                <div class="kpi">
-                  <span class="kpi-val">{planStats().expectedRolls || '—'}</span>
-                  <span class="kpi-lbl">Avg Rolls / Bay</span>
-                </div>
-                <div class="kpi">
-                  <span class="kpi-val">{planStats().estMinutes ? `${planStats().estMinutes}m` : '—'}</span>
-                  <span class="kpi-lbl">Est. Time / Bay</span>
-                </div>
-              </div>
-              <div class="plan-chips">
-                <For each={planned()}>
-                  {(key) => (
-                    <button class="plan-chip" onClick={() => togglePlan(key)} title="Click to remove">
-                      {key} ×
-                    </button>
-                  )}
-                </For>
-              </div>
-            </div>
-          </md-filled-card>
-
-          <md-filled-card class="card trades-wide">
-            <div class="card-body">
-              <div class="trades-head">
-                <CardTitle title={`Enchanted Books (${filteredBooks().length})`} />
-                <div class="trades-filters">
-                  <input
-                    class="trade-search"
-                    type="search"
-                    placeholder="Filter enchantment…"
+                <div class="survey-controls">
+                  <md-outlined-text-field
+                    label="Search enchantment"
                     value={search()}
-                    onInput={(e) => setSearch(e.currentTarget.value)}
+                    onInput={(e: Event) => setSearch((e.currentTarget as HTMLInputElement).value)}
                   />
-                  <label class="trade-check">
-                    <input type="checkbox" checked={slot1Only()} onChange={(e) => setSlot1Only(e.currentTarget.checked)} />
-                    Slot 1 (Novice)
-                  </label>
-                  <label class="trade-check">
-                    <input type="checkbox" checked={maxLvlOnly()} onChange={(e) => setMaxLvlOnly(e.currentTarget.checked)} />
-                    Max Level
-                  </label>
-                  <select class="trade-select" value={sortBy()} onChange={(e) => setSortBy(e.currentTarget.value as SortKey)}>
-                    <option value="prob">Sort: Roll %</option>
-                    <option value="slot1">Sort: Slot 1 %</option>
-                    <option value="minEm">Sort: Min Emeralds</option>
-                    <option value="avgEm">Sort: Avg Emeralds</option>
-                    <option value="name">Sort: Name</option>
-                  </select>
+                  <div class="seg-group">
+                    <button type="button" class={sortBy() === 'prob' ? 'seg-btn active' : 'seg-btn'} onClick={() => setSortBy('prob')}>Roll %</button>
+                    <button type="button" class={sortBy() === 'slot1' ? 'seg-btn active' : 'seg-btn'} onClick={() => setSortBy('slot1')}>Slot 1</button>
+                    <button type="button" class={sortBy() === 'minEm' ? 'seg-btn active' : 'seg-btn'} onClick={() => setSortBy('minEm')}>Min Em</button>
+                    <button type="button" class={sortBy() === 'name' ? 'seg-btn active' : 'seg-btn'} onClick={() => setSortBy('name')}>A–Z</button>
+                  </div>
                 </div>
-              </div>
 
-              <div class="trade-table-wrap">
-                <table class="trade-table">
-                  <thead>
-                    <tr>
-                      <th>Book</th>
-                      <th>Seen</th>
-                      <th>Any-Slot %</th>
-                      <th>1 in N</th>
-                      <th>Slot 1 (Novice)</th>
-                      <th>S3 / S5 / S7</th>
-                      <th>Emeralds (Min–Med–Max)</th>
-                      <th>Plan</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <For each={filteredBooks()}>
-                      {(b) => {
-                        const inPlan = () => planned().includes(b.key)
-                        return (
-                          <tr>
-                            <td><strong>{b.key}</strong></td>
-                            <td class="mono">{b.rollsSeen}</td>
-                            <td>
-                              <div class="prob-cell">
-                                <span class="mono">{b.rollProbPct}%</span>
-                                <div class="mini-bar"><div class="mini-fill" style={{ width: `${Math.min(100, (b.rollProbPct / maxProb()) * 100)}%` }} /></div>
-                              </div>
-                            </td>
-                            <td class="mono">{b.expectedRolls ?? '—'}</td>
-                            <td class="mono">{b.slot1Count} ({b.slot1ProbPct}%)</td>
-                            <td class="mono muted">{b.slot3Count} / {b.slot5Count} / {b.slot7Count}</td>
-                            <td class="mono">
-                              {b.minEmeralds != null ? `${b.minEmeralds}–${b.medianEmeralds}–${b.maxEmeralds} (avg ${b.avgEmeralds})` : '—'}
-                            </td>
-                            <td>
-                              <button class={inPlan() ? 'plan-btn active' : 'plan-btn'} onClick={() => togglePlan(b.key)}>
-                                {inPlan() ? 'Added' : '+ Plan'}
-                              </button>
-                            </td>
-                          </tr>
-                        )
-                      }}
-                    </For>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </md-filled-card>
+                <div class="trade-table-wrap">
+                  <table class="trade-table">
+                    <thead>
+                      <tr>
+                        <th>Book</th>
+                        <th>Seen</th>
+                        <th>Any-Slot %</th>
+                        <th>1 in N</th>
+                        <th>Slot 1</th>
+                        <th>Emeralds (Min–Med–Max)</th>
+                        <th>Plan</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <For each={filteredBooks()}>
+                        {(b) => {
+                          const inPlan = () => planned().includes(b.key)
+                          return (
+                            <tr>
+                              <td><strong>{b.key}</strong></td>
+                              <td class="mono">{b.rollsSeen}</td>
+                              <td>
+                                <div class="prob-cell">
+                                  <span class="mono">{b.rollProbPct}%</span>
+                                  <div class="mini-bar"><div class="mini-fill" style={{ width: `${Math.min(100, (b.rollProbPct / maxProb()) * 100)}%` }} /></div>
+                                </div>
+                              </td>
+                              <td class="mono">{b.expectedRolls ?? '—'}</td>
+                              <td class="mono">{b.slot1Count} ({b.slot1ProbPct}%)</td>
+                              <td class="mono">{b.minEmeralds != null ? `${b.minEmeralds}–${b.medianEmeralds}–${b.maxEmeralds}` : '—'}</td>
+                              <td>
+                                <button type="button" class={inPlan() ? 'plan-btn active' : 'plan-btn'} onClick={() => togglePlan(b.key)}>
+                                  {inPlan() ? 'In Plan' : '+ Plan'}
+                                </button>
+                              </td>
+                            </tr>
+                          )
+                        }}
+                      </For>
+                    </tbody>
+                  </table>
+                </div>
+              </md-filled-card>
 
-          <md-filled-card class="card">
-            <div class="card-body">
-              <CardTitle title="Enchantment Families" />
-              <div class="trade-table-wrap short">
-                <table class="trade-table">
-                  <thead>
-                    <tr><th>Enchantment</th><th>Rolls</th><th>%</th><th>Level Breakdown</th></tr>
-                  </thead>
-                  <tbody>
-                    <For each={data()!.families}>
-                      {(f) => (
-                        <tr>
-                          <td><strong>{f.name}</strong></td>
-                          <td class="mono">{f.rollsSeen}</td>
-                          <td class="mono">{f.rollProbPct}%</td>
-                          <td class="mono muted">
-                            {f.levels.map((l) => `L${l.lvl}:${l.count}`).join('  ')}
-                          </td>
-                        </tr>
+              <div class="trades-grid">
+                <md-filled-card class="card">
+                  <CardTitle title="Slot Book Rates (Tier 1–5)" />
+                  <div class="slot-bars">
+                    <For each={d().slots}>
+                      {(s) => (
+                        <div class="slot-row">
+                          <span class="mono slot-name">Slot {s.slot}</span>
+                          <div class="bar-track"><div class="bar-fill" style={{ width: `${s.enchPct}%` }} /></div>
+                          <span class="mono slot-pct">{s.enchPct}%</span>
+                          <span class="muted slot-top">{s.topItems[0] ? s.topItems[0].label : 'Enchanted Book'}</span>
+                        </div>
                       )}
                     </For>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </md-filled-card>
+                  </div>
+                </md-filled-card>
 
-          <md-filled-card class="card">
-            <div class="card-body">
-              <CardTitle title="Other Trades" />
-              <div class="trade-table-wrap short">
-                <table class="trade-table">
-                  <thead>
-                    <tr><th>Trade</th><th>Count</th><th>% of Rolls</th></tr>
-                  </thead>
-                  <tbody>
-                    <For each={data()!.otherTrades}>
-                      {(t) => (
-                        <tr>
-                          <td>{t.label}</td>
-                          <td class="mono">{t.count}</td>
-                          <td class="mono">{t.pct}%</td>
-                        </tr>
-                      )}
-                    </For>
-                  </tbody>
-                </table>
+                <md-filled-card class="card">
+                  <CardTitle title="Enchantment Families" meta={d().families.length} />
+                  <div class="trade-table-wrap short">
+                    <table class="trade-table">
+                      <thead>
+                        <tr><th>Enchantment</th><th>%</th><th>Levels</th></tr>
+                      </thead>
+                      <tbody>
+                        <For each={d().families}>
+                          {(f) => (
+                            <tr>
+                              <td><strong>{f.name}</strong></td>
+                              <td class="mono">{f.rollProbPct}%</td>
+                              <td class="mono muted">{f.levels.map((l) => `L${l.lvl}:${l.count}`).join('  ')}</td>
+                            </tr>
+                          )}
+                        </For>
+                      </tbody>
+                    </table>
+                  </div>
+                </md-filled-card>
               </div>
-            </div>
-          </md-filled-card>
+            </>
+          )}
         </Show>
-      </div>
+      </Show>
+
+      <Show when={tab() === 'planner'}>
+        <md-filled-card class="card">
+          <div class="card-head">
+            <CardTitle title="Wishlist Hit-Rate Estimator" meta={`${planned().length} selected`} />
+            <div class="seg-group">
+              <button type="button" class={!slot1Only() ? 'seg-btn active' : 'seg-btn'} onClick={() => setSlot1Only(false)}>Any Slot</button>
+              <button type="button" class={slot1Only() ? 'seg-btn active' : 'seg-btn'} onClick={() => setSlot1Only(true)}>Slot 1 Only</button>
+            </div>
+          </div>
+          <div class="metric-strip">
+            <div class="metric-tile">
+              <span class="metric-lbl">{slot1Only() ? 'Slot 1 Hit / Roll' : 'Any-Slot Hit / Roll'}</span>
+              <span class="metric-val mono">{planStats().combinedPct}%</span>
+            </div>
+            <div class="metric-tile">
+              <span class="metric-lbl">Avg Rolls / Bay</span>
+              <span class="metric-val mono">{planStats().expectedRolls || '—'}</span>
+            </div>
+            <div class="metric-tile">
+              <span class="metric-lbl">Est. Time / Bay</span>
+              <span class="metric-val mono">{planStats().estMinutes ? `${planStats().estMinutes} min` : '—'}</span>
+            </div>
+          </div>
+          <div class="plan-chips">
+            <For each={planned()}>
+              {(key) => (
+                <button type="button" class="plan-chip" onClick={() => togglePlan(key)}>
+                  {key} ×
+                </button>
+              )}
+            </For>
+          </div>
+          <p class="empty" style={{ 'margin-top': '12px' }}>Switch to the Survey tab and click "+ Plan" on any book to add or remove it from this estimator.</p>
+        </md-filled-card>
+      </Show>
     </div>
   )
 }
