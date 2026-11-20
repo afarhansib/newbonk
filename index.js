@@ -27,6 +27,7 @@ const { startDashboard } = require('./lib/dashboard-server')
 const { createDesiredState, readGamertag, writeGamertag } = require('./lib/bot-control')
 const { createBotSettings } = require('./lib/bot-settings')
 const { attachTradeReroller, clearRerollJob } = require('./lib/trade-reroller')
+const { attachAfkMiner } = require('./lib/afk-miner')
 const { createHallPacker } = require('./lib/hall-packer')
 const { createConnectionProfiles } = require('./lib/connection-profiles')
 const { createOrchestrator } = require('./lib/orchestrator')
@@ -350,6 +351,13 @@ async function connect () {
     version: () => client.version || version,
     onUpdate: (msg) => dashboard.note(`[reroll] ${msg}`)
   })
+  const afkMiner = attachAfkMiner(client, {
+    log,
+    movement,
+    inventory,
+    worldQuery: dashboard.worldQuery,
+    onUpdate: (msg) => dashboard.note(`[afkmine] ${msg}`)
+  })
   hallPacker.attach(client, {
     movement,
     reroller,
@@ -363,6 +371,7 @@ async function connect () {
     settings,
     inventory,
     reroller,
+    afkMiner,
     hallPacker,
     actions: dashboard.actions,
     onReply: (msg) => dashboard.note('[cmd] ' + msg)
