@@ -2,7 +2,7 @@ import { drawPixelPin } from './pixel-pin'
 import { activeBot, token } from './store'
 import type { DashState, Pose } from './types'
 
-function appendAuthParams(params: URLSearchParams) {
+function appendAuthParams (params: URLSearchParams) {
   const value = token()
   if (value) params.set('token', value)
   const bot = activeBot()
@@ -89,7 +89,7 @@ const STRUCTURE_META: Record<number, { key: string; label: string; color: string
   return meta
 })()
 
-export function defaultStructureFilters(): Record<string, boolean> {
+export function defaultStructureFilters (): Record<string, boolean> {
   const enabled: Record<string, boolean> = {}
   for (const filter of STRUCTURE_FILTERS) enabled[filter.key] = true
   return enabled
@@ -131,12 +131,12 @@ export interface AreaSelection {
 const TERRAIN_CAP = 24
 const CHUNK = 16
 
-function cssColor(name: string, fallback: string) {
+function cssColor (name: string, fallback: string) {
   const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
   return value || fallback
 }
 
-function normalizeRect(ax: number, az: number, bx: number, bz: number) {
+function normalizeRect (ax: number, az: number, bx: number, bz: number) {
   return {
     minX: Math.min(ax, bx),
     minZ: Math.min(az, bz),
@@ -145,7 +145,7 @@ function normalizeRect(ax: number, az: number, bx: number, bz: number) {
   }
 }
 
-export function buildAreaSelection(
+export function buildAreaSelection (
   unit: SelectUnit,
   startX: number,
   startZ: number,
@@ -227,16 +227,16 @@ export class WorldMap {
   private showGlass = true
   private pointClickCb: ((pt: { x: number; z: number }) => void) | null = null
 
-  constructor(
+  constructor (
     private canvas: HTMLCanvasElement,
     private stage: HTMLElement,
     private live: () => DashState | null,
     private active: () => boolean,
     private showSim: () => boolean,
     private showLabels: () => boolean = () => false
-  ) { }
+  ) {}
 
-  setShowStructures(enabled: boolean) {
+  setShowStructures (enabled: boolean) {
     if (this.showStructures === enabled) return
     this.showStructures = enabled
     if (!enabled) {
@@ -247,23 +247,23 @@ export class WorldMap {
     this.dirty = true
   }
 
-  setStructureFilters(filters: Record<string, boolean>) {
+  setStructureFilters (filters: Record<string, boolean>) {
     this.structureFilters = { ...defaultStructureFilters(), ...filters }
     this.dirty = true
   }
 
-  setShowGlass(enabled: boolean) {
+  setShowGlass (enabled: boolean) {
     if (this.showGlass === enabled) return
     this.showGlass = enabled
     this.terrainKey = ''
     this.dirty = true
   }
 
-  onPointClick(handler: (pt: { x: number; z: number }) => void) {
+  onPointClick (handler: (pt: { x: number; z: number }) => void) {
     this.pointClickCb = handler
   }
 
-  start() {
+  start () {
     this.resize()
     const loop = () => {
       this.draw()
@@ -279,7 +279,7 @@ export class WorldMap {
     document.fonts.load('32px Habbo').then(() => { this.dirty = true })
   }
 
-  stop() {
+  stop () {
     cancelAnimationFrame(this.frameId)
     clearTimeout(this.biomeTimer)
     clearTimeout(this.terrainTimer)
@@ -304,15 +304,15 @@ export class WorldMap {
     this.dirty = true
   }
 
-  zoomIn() { this.setZoom(this.pxPerBlock * 1.25) }
-  zoomOut() { this.setZoom(this.pxPerBlock / 1.25) }
-  recenter() {
+  zoomIn () { this.setZoom(this.pxPerBlock * 1.25) }
+  zoomOut () { this.setZoom(this.pxPerBlock / 1.25) }
+  recenter () {
     this.panX = 0
     this.panZ = 0
     this.dirty = true
   }
 
-  focusOn(x: number, z: number) {
+  focusOn (x: number, z: number) {
     const self = this.live()?.self
     const scale = this.blockScale()
     const originX = self ? self.x : 0
@@ -322,7 +322,7 @@ export class WorldMap {
     this.dirty = true
   }
 
-  setSelectMode(enabled: boolean) {
+  setSelectMode (enabled: boolean) {
     this.selectEnabled = enabled
     this.dragStart = null
     this.dragEnd = null
@@ -330,7 +330,7 @@ export class WorldMap {
     this.dirty = true
   }
 
-  setSelectUnit(unit: SelectUnit) {
+  setSelectUnit (unit: SelectUnit) {
     if (this.selectUnit === unit) return
     this.selectUnit = unit
     if (this.selection) {
@@ -346,7 +346,7 @@ export class WorldMap {
     this.dirty = true
   }
 
-  clearSelection() {
+  clearSelection () {
     this.selection = null
     this.dragStart = null
     this.dragEnd = null
@@ -354,19 +354,19 @@ export class WorldMap {
     this.dirty = true
   }
 
-  onSelectionChange(handler: (selection: AreaSelection | null) => void) {
+  onSelectionChange (handler: (selection: AreaSelection | null) => void) {
     this.onSelection = handler
   }
 
-  onHoverChange(handler: (hover: HoverCoords | null) => void) {
+  onHoverChange (handler: (hover: HoverCoords | null) => void) {
     this.onHover = handler
   }
 
-  private emitSelection() {
+  private emitSelection () {
     this.onSelection?.(this.selection)
   }
 
-  private setHover(next: HoverCoords | null, sticky = false) {
+  private setHover (next: HoverCoords | null, sticky = false) {
     const prev = this.hover
     if (!next) {
       if (!prev && !this.hoverSticky) return
@@ -381,7 +381,7 @@ export class WorldMap {
     this.onHover?.(next)
   }
 
-  private hoverFromEvent(event: PointerEvent) {
+  private hoverFromEvent (event: PointerEvent) {
     if ((event.target as Element).closest?.('.map-tools, .map-chat, .map-area, .map-structures, .map-left-panels, button, input, form')) {
       if (event.pointerType !== 'touch') {
         this.setHover(null)
@@ -399,7 +399,7 @@ export class WorldMap {
     if (event.pointerType !== 'touch') this.setFocusHover(this.hitFocus(event)?.key ?? null)
   }
 
-  private setFocusHover(key: string | null) {
+  private setFocusHover (key: string | null) {
     if (this.hoveredFocusKey === key) return
     this.hoveredFocusKey = key
     this.stage.style.cursor = key ? 'pointer' : ''
@@ -414,14 +414,14 @@ export class WorldMap {
     this.setHover(null)
   }
 
-  private toUnit(worldX: number, worldZ: number) {
+  private toUnit (worldX: number, worldZ: number) {
     if (this.selectUnit === 'chunk') {
       return { x: Math.floor(worldX / CHUNK), z: Math.floor(worldZ / CHUNK) }
     }
     return { x: Math.floor(worldX), z: Math.floor(worldZ) }
   }
 
-  private liveSelection(): AreaSelection | null {
+  private liveSelection (): AreaSelection | null {
     if (this.dragStart && this.dragEnd) {
       return buildAreaSelection(
         this.selectUnit,
@@ -434,15 +434,15 @@ export class WorldMap {
     return this.selection
   }
 
-  private pixelRatio() {
+  private pixelRatio () {
     return Math.min(window.devicePixelRatio || 1, 2)
   }
 
-  private blockScale() {
+  private blockScale () {
     return this.pxPerBlock * this.pixelRatio()
   }
 
-  private setZoom(next: number) {
+  private setZoom (next: number) {
     const clamped = Math.min(28, Math.max(0.08, next))
     if (clamped === this.pxPerBlock) return
     const factor = clamped / this.pxPerBlock
@@ -452,7 +452,7 @@ export class WorldMap {
     this.dirty = true
   }
 
-  private worldToScreen(x: number, z: number, self: Pose | null) {
+  private worldToScreen (x: number, z: number, self: Pose | null) {
     const scale = this.blockScale()
     return {
       sx: this.canvas.width / 2 + this.panX + (x - (self ? self.x : 0)) * scale,
@@ -460,7 +460,7 @@ export class WorldMap {
     }
   }
 
-  private screenToWorld(clientX: number, clientY: number) {
+  private screenToWorld (clientX: number, clientY: number) {
     const rect = this.stage.getBoundingClientRect()
     const ratio = this.pixelRatio()
     const sx = (clientX - rect.left) * ratio
@@ -567,14 +567,14 @@ export class WorldMap {
     if (this.pointerOrigin?.id === event.pointerId) this.pointerOrigin = null
   }
 
-  private tryFocusEdge(event: PointerEvent) {
+  private tryFocusEdge (event: PointerEvent) {
     const hit = this.hitFocus(event)
     if (!hit) return false
     this.focusOn(hit.x, hit.z)
     return true
   }
 
-  private hitFocus(event: PointerEvent) {
+  private hitFocus (event: PointerEvent) {
     const point = this.clientToCanvas(event.clientX, event.clientY)
     for (let i = this.focusHits.length - 1; i >= 0; i--) {
       const hit = this.focusHits[i]
@@ -590,7 +590,7 @@ export class WorldMap {
     return null
   }
 
-  private clientToCanvas(clientX: number, clientY: number) {
+  private clientToCanvas (clientX: number, clientY: number) {
     const rect = this.stage.getBoundingClientRect()
     const ratio = this.pixelRatio()
     return {
@@ -599,7 +599,7 @@ export class WorldMap {
     }
   }
 
-  private pushFocusHit(
+  private pushFocusHit (
     key: string,
     worldX: number,
     worldZ: number,
@@ -625,7 +625,7 @@ export class WorldMap {
     this.setZoom(this.pxPerBlock * (event.deltaY > 0 ? 1 / 1.1 : 1.1))
   }
 
-  private draw() {
+  private draw () {
     if (!this.dirty && !this.active()) return
     this.dirty = false
     if (!this.active()) return
@@ -681,7 +681,7 @@ export class WorldMap {
     this.drawOffscreenIndicators(ctx, state, self, ratio, width, height, rulerBand)
   }
 
-  private labelStep(scale: number, ratio: number) {
+  private labelStep (scale: number, ratio: number) {
     const minPx = 72 * ratio
     const steps = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192]
     for (const step of steps) {
@@ -690,7 +690,7 @@ export class WorldMap {
     return steps[steps.length - 1]
   }
 
-  private measureRulerBand(ctx: CanvasRenderingContext2D, ratio: number, bounds: Bounds) {
+  private measureRulerBand (ctx: CanvasRenderingContext2D, ratio: number, bounds: Bounds) {
     const scale = this.blockScale()
     const step = this.labelStep(scale, ratio)
     const fontPx = Math.max(18, Math.round(20 * ratio))
@@ -708,7 +708,7 @@ export class WorldMap {
     )
   }
 
-  private drawGridLabels(
+  private drawGridLabels (
     ctx: CanvasRenderingContext2D,
     self: Pose | null,
     ratio: number,
@@ -782,7 +782,7 @@ export class WorldMap {
     }
   }
 
-  private drawSelection(ctx: CanvasRenderingContext2D, self: Pose | null, ratio: number) {
+  private drawSelection (ctx: CanvasRenderingContext2D, self: Pose | null, ratio: number) {
     const selection = this.liveSelection()
     if (!selection) return
     const a = this.worldToScreen(selection.blockMin.x, selection.blockMin.z, self)
@@ -802,7 +802,7 @@ export class WorldMap {
     ctx.strokeRect(x + 0.5, y + 0.5, w, h)
   }
 
-  private drawSim(ctx: CanvasRenderingContext2D, self: Pose | null, ratio: number, view: Bounds) {
+  private drawSim (ctx: CanvasRenderingContext2D, self: Pose | null, ratio: number, view: Bounds) {
     const state = this.live()
     if (!self || state?.chunkRadius == null) return
     const radius = state.chunkRadius
@@ -832,7 +832,7 @@ export class WorldMap {
     this.strokeLines(ctx, self, edge, Math.max(7, ratio * 5), Math.max(4, ratio * 3))
   }
 
-  private strokeLines(ctx: CanvasRenderingContext2D, self: Pose | null, segments: number[][], halo: number, core: number) {
+  private strokeLines (ctx: CanvasRenderingContext2D, self: Pose | null, segments: number[][], halo: number, core: number) {
     if (!segments.length) return
     ctx.beginPath()
     for (const [ax, az, bx, bz] of segments) {
@@ -850,7 +850,7 @@ export class WorldMap {
     ctx.stroke()
   }
 
-  private frameMargins(width: number, height: number, ratio: number, rulerBand = 0, stackPad = 0) {
+  private frameMargins (width: number, height: number, ratio: number, rulerBand = 0, stackPad = 0) {
     const edge = Math.max(28 * ratio, stackPad)
     const tools = 72 * ratio
     const inset = rulerBand > 0 ? rulerBand + 12 * ratio : edge
@@ -864,7 +864,7 @@ export class WorldMap {
   }
 
   /** Pin at the anchor, name to the right — rigid row, vertically middle-aligned. */
-  private layoutPinLabel(
+  private layoutPinLabel (
     ctx: CanvasRenderingContext2D,
     anchor: { sx: number; sy: number },
     label: string,
@@ -883,7 +883,7 @@ export class WorldMap {
     }
   }
 
-  private clampToFrame(sx: number, sy: number, frame: { left: number; right: number; top: number; bottom: number }, width: number, height: number) {
+  private clampToFrame (sx: number, sy: number, frame: { left: number; right: number; top: number; bottom: number }, width: number, height: number) {
     const { left, right, top, bottom } = frame
     if (sx >= left && sx <= right && sy >= top && sy <= bottom) return null
     const cx = width / 2
@@ -915,7 +915,7 @@ export class WorldMap {
     return { sx: cx + dx * best, sy: cy + dy * best }
   }
 
-  private drawOffscreenIndicators(
+  private drawOffscreenIndicators (
     ctx: CanvasRenderingContext2D,
     state: DashState | null,
     self: Pose | null,
@@ -970,7 +970,7 @@ export class WorldMap {
     }
   }
 
-  private drawPins(
+  private drawPins (
     ctx: CanvasRenderingContext2D,
     state: DashState | null,
     self: Pose | null,
@@ -1018,13 +1018,13 @@ export class WorldMap {
     this.pushFocusHit('self', self.x, self.z, pin, plate, ratio)
   }
 
-  private textWidth(ctx: CanvasRenderingContext2D, text: string, px: number) {
+  private textWidth (ctx: CanvasRenderingContext2D, text: string, px: number) {
     ctx.font = `${px}px Habbo, monospace`
     ctx.textBaseline = 'top'
     return ctx.measureText(text).width
   }
 
-  private drawNameplate(
+  private drawNameplate (
     ctx: CanvasRenderingContext2D,
     text: string,
     x: number,
@@ -1046,7 +1046,7 @@ export class WorldMap {
     return plate
   }
 
-  private drawPin(
+  private drawPin (
     ctx: CanvasRenderingContext2D,
     point: { sx: number; sy: number },
     color: string,
@@ -1069,7 +1069,7 @@ export class WorldMap {
     return { sx, sy, radius: span / 2 }
   }
 
-  private drawBiomes(ctx: CanvasRenderingContext2D, state: DashState | null, self: Pose | null, blockPx: number) {
+  private drawBiomes (ctx: CanvasRenderingContext2D, state: DashState | null, self: Pose | null, blockPx: number) {
     const tile = this.biomeTile
     if (!tile || !state) return
     if (tile.seed !== state.seed || tile.dim !== (state.dimension || 'overworld')) {
@@ -1081,7 +1081,7 @@ export class WorldMap {
     ctx.drawImage(tile.canvas, origin.sx, origin.sy, tile.sx * tile.step * blockPx, tile.sz * tile.step * blockPx)
   }
 
-  private drawTerrain(ctx: CanvasRenderingContext2D, state: DashState | null, self: Pose | null, blockPx: number) {
+  private drawTerrain (ctx: CanvasRenderingContext2D, state: DashState | null, self: Pose | null, blockPx: number) {
     const tile = this.terrainTile
     if (!tile || !state) return
     if (tile.dimension !== state.dimension) {
@@ -1093,7 +1093,7 @@ export class WorldMap {
     ctx.drawImage(tile.canvas, origin.sx, origin.sy, tile.sx * 16 * blockPx, tile.sz * 16 * blockPx)
   }
 
-  private drawBotPathAndHome(
+  private drawBotPathAndHome (
     ctx: CanvasRenderingContext2D,
     state: DashState | null,
     self: Pose | null,
@@ -1140,7 +1140,7 @@ export class WorldMap {
     }
   }
 
-  private scheduleBiomes(state: DashState | null, bounds: Bounds) {
+  private scheduleBiomes (state: DashState | null, bounds: Bounds) {
     const seed = state?.seed
     const dim = state?.dimension || 'overworld'
     if (!seed || seed === '0') {
@@ -1166,7 +1166,7 @@ export class WorldMap {
     this.biomeTimer = window.setTimeout(() => { void this.requestBiomes({ x, z, sx, sz, scale, seed, dim }) }, 200)
   }
 
-  private async requestBiomes(job: { x: number; z: number; sx: number; sz: number; scale: number; seed: string; dim: string }) {
+  private async requestBiomes (job: { x: number; z: number; sx: number; sz: number; scale: number; seed: string; dim: string }) {
     const id = ++this.biomeRequest
     const params = new URLSearchParams({ x: String(job.x), z: String(job.z), sx: String(job.sx), sz: String(job.sz), scale: String(job.scale) })
     appendAuthParams(params)
@@ -1204,7 +1204,7 @@ export class WorldMap {
     this.dirty = true
   }
 
-  private drawStructures(
+  private drawStructures (
     ctx: CanvasRenderingContext2D,
     state: DashState | null,
     self: Pose | null,
@@ -1261,7 +1261,7 @@ export class WorldMap {
     }
   }
 
-  private scheduleStructures(state: DashState | null, bounds: Bounds) {
+  private scheduleStructures (state: DashState | null, bounds: Bounds) {
     if (!this.showStructures) return
     const seed = state?.seed
     const dim = state?.dimension || 'overworld'
@@ -1293,7 +1293,7 @@ export class WorldMap {
     }, 220)
   }
 
-  private async requestStructures(job: {
+  private async requestStructures (job: {
     x: number
     z: number
     sx: number
@@ -1338,7 +1338,7 @@ export class WorldMap {
     this.dirty = true
   }
 
-  private scheduleTerrain(state: DashState | null, bounds: Bounds) {
+  private scheduleTerrain (state: DashState | null, bounds: Bounds) {
     if (!state || state.status === 'offline') return
     let cx0 = Math.floor(bounds.left / 16)
     let cz0 = Math.floor(bounds.top / 16)
@@ -1363,7 +1363,7 @@ export class WorldMap {
     this.terrainTimer = window.setTimeout(() => { void this.requestTerrain(cx0, cz0, sx, sz) }, 80)
   }
 
-  private async requestTerrain(cx: number, cz: number, sx: number, sz: number) {
+  private async requestTerrain (cx: number, cz: number, sx: number, sz: number) {
     const id = ++this.terrainRequest
     const params = new URLSearchParams({ cx: String(cx), cz: String(cz), sx: String(sx), sz: String(sz) })
     if (!this.showGlass) params.set('glass', '0')
