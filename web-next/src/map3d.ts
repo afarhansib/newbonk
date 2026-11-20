@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { MeshData, SectionCubeLite, WorkerReply } from './map3d-worker'
-import { token } from './store'
+import { activeBot, token } from './store'
 import type { DashState, EntityCategory, Player, Pose, WorldEntity } from './types'
 
 export type SectionSize = 16 | 32 | 48 | 64 | 96 | 128
@@ -29,18 +29,18 @@ const LAYER_EMPTY = 0
 const LAYER_GLASS = 2
 const LAYER_WATER = 3
 
-function cssColor (name: string, fallback: string) {
+function cssColor(name: string, fallback: string) {
   const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
   return value || fallback
 }
 
-function hash2 (x: number, y: number, seed: number) {
+function hash2(x: number, y: number, seed: number) {
   let h = (x * 374761393 + y * 668265263 + seed * 1442695041) | 0
   h = Math.imul(h ^ (h >>> 13), 1274126177)
   return ((h ^ (h >>> 16)) >>> 0) / 4294967295
 }
 
-function createProceduralAtlas (): THREE.DataTexture {
+function createProceduralAtlas(): THREE.DataTexture {
   const data = new Uint8Array(ATLAS_W * TILE_PX * 4)
 
   const setPx = (tile: number, x: number, y: number, shade: number, alpha = 255) => {
@@ -157,11 +157,11 @@ function createProceduralAtlas (): THREE.DataTexture {
   return tex
 }
 
-function cellIndex (size: number, x: number, y: number, z: number) {
+function cellIndex(size: number, x: number, y: number, z: number) {
   return y * size * size + z * size + x
 }
 
-function geometryFromData (data: MeshData | null): THREE.BufferGeometry | null {
+function geometryFromData(data: MeshData | null): THREE.BufferGeometry | null {
   if (!data || !data.positions.length) return null
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.BufferAttribute(data.positions, 3))
@@ -173,7 +173,7 @@ function geometryFromData (data: MeshData | null): THREE.BufferGeometry | null {
   return geometry
 }
 
-function lookDirection (yawDeg: number, pitchDeg: number) {
+function lookDirection(yawDeg: number, pitchDeg: number) {
   const yawRad = (yawDeg * Math.PI) / 180
   const pitchRad = (Math.max(-89, Math.min(89, pitchDeg)) * Math.PI) / 180
   const cosP = Math.cos(pitchRad)
@@ -184,7 +184,7 @@ function lookDirection (yawDeg: number, pitchDeg: number) {
   }
 }
 
-function raycastVoxel (
+function raycastVoxel(
   cube: SectionCubeLite,
   ox: number, oy: number, oz: number,
   dx: number, dy: number, dz: number,
@@ -213,7 +213,7 @@ function raycastVoxel (
   return null
 }
 
-function entityPalette (ent: WorldEntity): number {
+function entityPalette(ent: WorldEntity): number {
   const t = ent.type.replace(/^minecraft:/, '').toLowerCase()
   if (t.includes('guardian')) return 0x4db6ac
   if (t.includes('drowned')) return 0x4dd0e1
@@ -293,7 +293,7 @@ export class WorldMap3D {
   private currentHover: HoverInfo3D | null = null
   private markerSig = ''
 
-  constructor (
+  constructor(
     private canvas: HTMLCanvasElement,
     private stage: HTMLElement,
     private live: () => DashState | null,
@@ -341,7 +341,7 @@ export class WorldMap3D {
     this.scene.add(this.gazeLine)
   }
 
-  start () {
+  start() {
     this.resize()
     const loop = () => {
       this.draw()
@@ -357,7 +357,7 @@ export class WorldMap3D {
     this.stage.addEventListener('wheel', this.onWheel, { passive: false })
   }
 
-  stop () {
+  stop() {
     cancelAnimationFrame(this.frameId)
     clearTimeout(this.placeTimer)
     clearTimeout(this.revTimer)
@@ -379,11 +379,11 @@ export class WorldMap3D {
     for (const mat of this.matCache.values()) mat.dispose()
     this.matCache.clear()
     this.hoverOutline.geometry.dispose()
-    ;(this.hoverOutline.material as THREE.Material).dispose()
-    ;(this.gazeOutline.material as THREE.Material).dispose()
-    ;(this.mineOutline.material as THREE.Material).dispose()
+      ; (this.hoverOutline.material as THREE.Material).dispose()
+      ; (this.gazeOutline.material as THREE.Material).dispose()
+      ; (this.mineOutline.material as THREE.Material).dispose()
     this.gazeLine.geometry.dispose()
-    ;(this.gazeLine.material as THREE.Material).dispose()
+      ; (this.gazeLine.material as THREE.Material).dispose()
     this.tracerMat.dispose()
     this.unitBox.dispose()
     this.sphereGeo.dispose()
@@ -405,22 +405,22 @@ export class WorldMap3D {
     this.dirty = true
   }
 
-  onHoverChange (cb: (info: HoverInfo3D | null) => void) {
+  onHoverChange(cb: (info: HoverInfo3D | null) => void) {
     this.hoverCb = cb
   }
 
-  onBlockClick (cb: (info: HoverInfo3D) => void) {
+  onBlockClick(cb: (info: HoverInfo3D) => void) {
     this.clickCb = cb
   }
 
-  onLoadingChange (cb: (loading: boolean) => void) {
+  onLoadingChange(cb: (loading: boolean) => void) {
     this.loadingCb = cb
   }
 
-  zoomIn () { this.setDistance(this.distance / 1.25) }
-  zoomOut () { this.setDistance(this.distance * 1.25) }
+  zoomIn() { this.setDistance(this.distance / 1.25) }
+  zoomOut() { this.setDistance(this.distance * 1.25) }
 
-  recenter () {
+  recenter() {
     this.yaw = Math.PI / 4
     this.pitch = 0.55
     this.distance = 28
@@ -431,9 +431,9 @@ export class WorldMap3D {
     this.dirty = true
   }
 
-  markDirty () { this.dirty = true }
+  markDirty() { this.dirty = true }
 
-  setCullFaces (enabled: boolean) {
+  setCullFaces(enabled: boolean) {
     if (this.cullFaces === enabled) return
     this.cullFaces = enabled
     if (this.cube) {
@@ -446,19 +446,19 @@ export class WorldMap3D {
     this.dirty = true
   }
 
-  setShowGlass (enabled: boolean) {
+  setShowGlass(enabled: boolean) {
     this.showGlass = enabled
     if (this.glassMesh) this.glassMesh.visible = enabled
     this.dirty = true
   }
 
-  setShowWater (enabled: boolean) {
+  setShowWater(enabled: boolean) {
     this.showWater = enabled
     if (this.waterMesh) this.waterMesh.visible = enabled
     this.dirty = true
   }
 
-  setShowEntities (enabled: boolean) {
+  setShowEntities(enabled: boolean) {
     if (this.showEntities === enabled) return
     this.showEntities = enabled
     this.entityGroup.visible = enabled
@@ -466,26 +466,26 @@ export class WorldMap3D {
     this.dirty = true
   }
 
-  setEntityFilters (filters: EntityFilters) {
+  setEntityFilters(filters: EntityFilters) {
     this.entityFilters = { ...filters }
     this.markerSig = ''
     this.dirty = true
   }
 
-  setTracerFilters (filters: TracerFilters) {
+  setTracerFilters(filters: TracerFilters) {
     this.tracerFilters = { ...filters }
     this.markerSig = ''
     this.dirty = true
   }
 
-  setPovMode (enabled: boolean) {
+  setPovMode(enabled: boolean) {
     if (this.povMode === enabled) return
     this.povMode = enabled
     this.markerSig = ''
     this.dirty = true
   }
 
-  setSectionSize (size: SectionSize) {
+  setSectionSize(size: SectionSize) {
     if (this.sectionSize === size) return
     this.sectionSize = size
     this.hasFullSection = false
@@ -493,13 +493,13 @@ export class WorldMap3D {
     this.dirty = true
   }
 
-  private setLoading (next: boolean) {
+  private setLoading(next: boolean) {
     if (this.isLoading === next) return
     this.isLoading = next
     this.loadingCb?.(next)
   }
 
-  private basicMat (color: number | string, opacity = 1): THREE.MeshBasicMaterial {
+  private basicMat(color: number | string, opacity = 1): THREE.MeshBasicMaterial {
     const c = new THREE.Color(color).getHex()
     const key = `b:${c}:${opacity}`
     let mat = this.matCache.get(key) as THREE.MeshBasicMaterial | undefined
@@ -510,7 +510,7 @@ export class WorldMap3D {
     return mat
   }
 
-  private lambertMat (color: number | string): THREE.MeshLambertMaterial {
+  private lambertMat(color: number | string): THREE.MeshLambertMaterial {
     const c = new THREE.Color(color).getHex()
     const key = `l:${c}`
     let mat = this.matCache.get(key) as THREE.MeshLambertMaterial | undefined
@@ -521,18 +521,18 @@ export class WorldMap3D {
     return mat
   }
 
-  private setDistance (next: number) {
+  private setDistance(next: number) {
     this.distance = Math.min(220, Math.max(4, next))
     this.dirty = true
   }
 
-  private syncTarget () {
+  private syncTarget() {
     const self = this.live()?.self
     if (!self) return
     this.target.set(self.x + this.panOffset.x, self.y + this.panOffset.y, self.z + this.panOffset.z)
   }
 
-  private updateCamera () {
+  private updateCamera() {
     const self = this.live()?.self
     if (this.povMode && self) {
       const dir = lookDirection(self.yaw, self.pitch)
@@ -580,7 +580,7 @@ export class WorldMap3D {
     }
   }
 
-  private panByPixels (dx: number, dy: number) {
+  private panByPixels(dx: number, dy: number) {
     const scale = this.distance * 0.0022
     const rightX = Math.cos(this.yaw)
     const rightZ = -Math.sin(this.yaw)
@@ -646,7 +646,7 @@ export class WorldMap3D {
     }
   }
 
-  private setHover (info: HoverInfo3D | null) {
+  private setHover(info: HoverInfo3D | null) {
     if (info) {
       this.hoverOutline.position.set(info.x + 0.5, info.y + 0.5, info.z + 0.5)
       this.hoverOutline.scale.setScalar(info.kind === 'entity' ? 0.75 : 1.008)
@@ -662,7 +662,7 @@ export class WorldMap3D {
     this.hoverCb?.(info)
   }
 
-  private updateHover (clientX: number, clientY: number): HoverInfo3D | null {
+  private updateHover(clientX: number, clientY: number): HoverInfo3D | null {
     if (!this.active()) return null
     const rect = this.stage.getBoundingClientRect()
     if (!rect.width || !rect.height) return null
@@ -721,7 +721,7 @@ export class WorldMap3D {
     return null
   }
 
-  private draw () {
+  private draw() {
     if (!this.active()) return
     const state = this.live()
     this.scheduleSection(state)
@@ -734,14 +734,14 @@ export class WorldMap3D {
     this.renderer.render(this.scene, this.camera)
   }
 
-  private disposeMesh (mesh: THREE.Mesh | null) {
+  private disposeMesh(mesh: THREE.Mesh | null) {
     if (!mesh) return
     this.scene.remove(mesh)
     mesh.geometry.dispose()
-    ;(mesh.material as THREE.Material).dispose()
+      ; (mesh.material as THREE.Material).dispose()
   }
 
-  private disposeTerrain () {
+  private disposeTerrain() {
     this.disposeMesh(this.opaqueMesh)
     this.disposeMesh(this.glassMesh)
     this.disposeMesh(this.waterMesh)
@@ -750,7 +750,7 @@ export class WorldMap3D {
     this.waterMesh = null
   }
 
-  private handleWorkerReply (reply: WorkerReply) {
+  private handleWorkerReply(reply: WorkerReply) {
     const reqMeta = this.pendingRequests.get(reply.id)
     this.pendingRequests.delete(reply.id)
     if (!reqMeta) return
@@ -822,7 +822,7 @@ export class WorldMap3D {
     this.dirty = true
   }
 
-  private scheduleSection (state: DashState | null) {
+  private scheduleSection(state: DashState | null) {
     if (!state || state.status === 'offline' || !state.self) return
     if (Date.now() < this.sectionRetryAt) return
     const self = state.self
@@ -868,7 +868,7 @@ export class WorldMap3D {
     }
   }
 
-  private async requestSection (x: number, y: number, z: number, size: SectionSize, isPreview: boolean) {
+  private async requestSection(x: number, y: number, z: number, size: SectionSize, isPreview: boolean) {
     const id = ++this.sectionRequest
     if (isPreview) this.activePreviewRequest = id
     else {
@@ -884,6 +884,8 @@ export class WorldMap3D {
     })
     const value = token()
     if (value) params.set('token', value)
+    const bot = activeBot()
+    if (bot && bot !== 'main') params.set('bot', bot)
     const res = await fetch('/api/section?' + params).catch(() => null)
     const stale = isPreview
       ? (this.hasFullSection || id !== this.activePreviewRequest)
@@ -910,7 +912,7 @@ export class WorldMap3D {
     this.worker.postMessage({ id, buf, rebuildOnly: false, cutaway: this.cullFaces }, [buf])
   }
 
-  private clearMarkers () {
+  private clearMarkers() {
     this.markers.clear()
     this.entityGroup.clear()
     for (const child of this.pathGroup.children) {
@@ -920,7 +922,7 @@ export class WorldMap3D {
     this.hitMeshes.length = 0
   }
 
-  private addLabelSprite (parent: THREE.Object3D, text: string, y: number, color = '#ffffff') {
+  private addLabelSprite(parent: THREE.Object3D, text: string, y: number, color = '#ffffff') {
     const key = `${color}:${text}`
     let entry = this.labelCache.get(key)
     if (!entry) {
@@ -966,7 +968,7 @@ export class WorldMap3D {
     parent.add(sprite)
   }
 
-  private buildPlayerModel (pose: Player | Pose, color: string, scale: number, label?: string) {
+  private buildPlayerModel(pose: Player | Pose, color: string, scale: number, label?: string) {
     const group = new THREE.Group()
     const eyeY = pose.y
     const feetY = eyeY - EYE_HEIGHT * scale
@@ -1005,7 +1007,7 @@ export class WorldMap3D {
     return group
   }
 
-  private buildEntityModel (ent: WorldEntity, showLabel: boolean) {
+  private buildEntityModel(ent: WorldEntity, showLabel: boolean) {
     const group = new THREE.Group()
     group.position.set(ent.x, ent.y, ent.z)
     const color = entityPalette(ent)
@@ -1067,7 +1069,7 @@ export class WorldMap3D {
     return group
   }
 
-  private updateGaze (self: Pose | null) {
+  private updateGaze(self: Pose | null) {
     if (!self || this.povMode) {
       this.gazeLine.visible = false
       this.gazeOutline.visible = false
@@ -1093,7 +1095,7 @@ export class WorldMap3D {
     }
   }
 
-  private updateMarkers (state: DashState | null) {
+  private updateMarkers(state: DashState | null) {
     const anyEntTracer =
       this.tracerFilters.hostile ||
       this.tracerFilters.aquatic ||
@@ -1110,9 +1112,9 @@ export class WorldMap3D {
       .join('|')
     const entitiesSig = (this.showEntities || anyEntTracer)
       ? (state?.entities || [])
-          .filter((e) => (this.showEntities && this.entityFilters[e.category]) || this.tracerFilters[e.category])
-          .map((e) => `${e.id}:${e.x.toFixed(1)},${e.y.toFixed(1)},${e.z.toFixed(1)}`)
-          .join('|')
+        .filter((e) => (this.showEntities && this.entityFilters[e.category]) || this.tracerFilters[e.category])
+        .map((e) => `${e.id}:${e.x.toFixed(1)},${e.y.toFixed(1)},${e.z.toFixed(1)}`)
+        .join('|')
       : 'off'
     const selfSig = state?.self
       ? `${state.self.x.toFixed(2)},${state.self.y.toFixed(2)},${state.self.z.toFixed(2)},${state.self.yaw.toFixed(1)},${state.self.pitch.toFixed(1)},${this.povMode ? 1 : 0}`
