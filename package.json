@@ -26,6 +26,7 @@
     "skin:pick": "node scripts/skin-pick.js",
     "skin:live": "node scripts/skin-live.js",
     "trade:sniff": "node scripts/trade-sniff.js",
+    "proxy:mine": "node scripts/proxy-miner.js",
     "biome:build": "bash scripts/build-biome.sh",
     "dev:web": "npm --prefix web-next run dev",
     "build:web": "npm --prefix web-next run build",
