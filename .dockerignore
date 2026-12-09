@@ -1,4 +1,4 @@
-node_modules
+**/node_modules
 .git
 .gitignore
 data
@@ -6,3 +6,4 @@ data
 *.md
 .cursor
 build
+web-next/dist

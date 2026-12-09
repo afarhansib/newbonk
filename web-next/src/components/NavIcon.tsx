@@ -24,6 +24,8 @@ const ICONS = {
   glass: 'grid_on',
   water: 'water_drop',
   pov: 'visibility',
+  ortho: 'deployed_code',
+  'spawn-area': 'track_changes',
   layers: 'layers',
   gamepad: 'sports_esports',
   home_pin: 'home_pin',
@@ -31,7 +33,9 @@ const ICONS = {
   mine: 'hardware',
   bed: 'bed',
   refresh: 'refresh',
-  stop: 'stop'
+  stop: 'stop',
+  copy: 'content_copy',
+  check: 'check'
 } as const
 
 export type IconName = keyof typeof ICONS

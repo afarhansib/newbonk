@@ -38,6 +38,10 @@ export interface WorldEntity {
   pitch: number
   distance: number | null
   nametag?: string
+  scale?: number
+  bbWidth?: number
+  bbHeight?: number
+  variant?: number
 }
 
 export interface ChatLine {

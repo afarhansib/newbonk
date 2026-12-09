@@ -1,19 +1,39 @@
-import { createSignal, For, Show } from 'solid-js'
+import { createMemo, createSignal, For, Show } from 'solid-js'
+import { useNavigate } from '@solidjs/router'
 import CardTitle from '../components/CardTitle'
+import ChatRow from '../components/ChatRow'
 import ItemIcon from '../components/ItemIcon'
 import NavIcon from '../components/NavIcon'
 import PixelPin from '../components/PixelPin'
 import { postJson, sessionText, state } from '../store'
-import type { InventorySlot, Player } from '../types'
+import type { EntityCategory, InventorySlot, Player, SavedPoint } from '../types'
 
 function formatCoord (value: number) {
   return Number(value).toFixed(1)
+}
+
+function formatPoint (point: SavedPoint | null | undefined) {
+  if (!point) return 'Not set'
+  return `${Math.round(point.x)}, ${Math.round(point.y)}, ${Math.round(point.z)}`
 }
 
 function formatDistance (blocks: number | null) {
   if (blocks == null) return 'no position yet'
   if (blocks < 10) return blocks.toFixed(1) + ' blocks'
   return Math.round(blocks) + ' blocks'
+}
+
+function formatDimension (dim: string | undefined) {
+  if (!dim) return '—'
+  if (dim === 'overworld') return 'Overworld'
+  if (dim === 'nether') return 'Nether'
+  if (dim === 'the_end' || dim === 'end') return 'The End'
+  return dim.charAt(0).toUpperCase() + dim.slice(1).replace(/_/g, ' ')
+}
+
+function formatGamemode (mode: string | undefined) {
+  if (!mode) return '—'
+  return mode.charAt(0).toUpperCase() + mode.slice(1)
 }
 
 function placeLabel (player: Player) {
@@ -24,11 +44,35 @@ function placeLabel (player: Player) {
   return 'near'
 }
 
+const ENTITY_CATEGORIES: { key: EntityCategory; label: string }[] = [
+  { key: 'hostile', label: 'hostile' },
+  { key: 'passive', label: 'passive' },
+  { key: 'aquatic', label: 'aquatic' },
+  { key: 'item', label: 'items' },
+  { key: 'other', label: 'other' }
+]
+
+type SettingToggleKey = 'antiAfk' | 'autoWalkHome' | 'autoSleep' | 'quietCommands'
+
+const AUTOMATION_TOGGLES: { key: SettingToggleKey; label: string }[] = [
+  { key: 'antiAfk', label: 'Anti-AFK' },
+  { key: 'autoWalkHome', label: 'Auto-Home' },
+  { key: 'autoSleep', label: 'Auto-Sleep' },
+  { key: 'quietCommands', label: 'Quiet Cmds' }
+]
+
 export default function StatusScreen () {
+  const navigate = useNavigate()
   const [controlError, setControlError] = createSignal('')
+  const [actionError, setActionError] = createSignal('')
   const [invError, setInvError] = createSignal('')
   const [farmError, setFarmError] = createSignal('')
+  const [settingsError, setSettingsError] = createSignal('')
+  const [copiedKey, setCopiedKey] = createSignal<'coords' | 'seed' | null>(null)
+  const [entityFilter, setEntityFilter] = createSignal<'all' | EntityCategory>('all')
+  const [feedTab, setFeedTab] = createSignal<'chat' | 'logs'>('chat')
 
+  const online = () => state()?.status === 'online'
   const running = () => state()?.control?.desired !== 'stopped'
   const inv = () => state()?.inventory || null
   const heldItem = () => {
@@ -36,12 +80,34 @@ export default function StatusScreen () {
     if (!current) return null
     return current.hotbar[current.selectedSlot] || null
   }
+  const usedSlots = createMemo(() => {
+    const current = inv()
+    if (!current?.synced) return null
+    const all = [...current.hotbar, ...current.inventory]
+    const used = all.filter((s) => !s.empty).length
+    return { used, total: all.length }
+  })
+
   const health = () => {
     const current = state()
     if (!current || current.health == null) return null
     return Math.max(0, current.health)
   }
   const maxHealth = () => state()?.maxHealth || 20
+  const lowHealth = () => {
+    const h = health()
+    return h != null && h <= Math.min(6, maxHealth() * 0.3)
+  }
+
+  const statusTone = () => {
+    const snap = state()
+    if (!snap) return 'offline'
+    if (snap.control?.desired === 'stopped' && snap.status !== 'online') return 'stopped'
+    if (snap.status === 'online') return 'online'
+    if (snap.status === 'connecting') return 'connecting'
+    return 'offline'
+  }
+
   const lastDisconnect = () => {
     const value = state()?.lastDisconnect
     if (!value) return ''
@@ -50,12 +116,111 @@ export default function StatusScreen () {
     return 'Last leave ' + date.toLocaleString(undefined, { hourCycle: 'h23' })
   }
 
+  const botAction = () => state()?.botAction || null
+  const hasActiveAction = () => {
+    const act = botAction()
+    if (!act) return false
+    return Boolean(act.follow || act.mining || act.moving || act.sneaking || (act.path && act.path.length))
+  }
+
+  const sortedPlayers = createMemo(() => {
+    const list = [...(state()?.players || [])]
+    list.sort((a, b) => {
+      if (a.self !== b.self) return a.self ? -1 : 1
+      if (Boolean(a.master) !== Boolean(b.master)) return a.master ? -1 : 1
+      if (a.distance == null && b.distance == null) return (a.name || '').localeCompare(b.name || '')
+      if (a.distance == null) return 1
+      if (b.distance == null) return -1
+      return a.distance - b.distance
+    })
+    return list
+  })
+
+  const entityCounts = createMemo(() => {
+    const list = state()?.entities || []
+    const counts: Record<EntityCategory, number> = {
+      hostile: 0,
+      passive: 0,
+      aquatic: 0,
+      item: 0,
+      other: 0
+    }
+    for (const ent of list) {
+      counts[ent.category] = (counts[ent.category] || 0) + 1
+    }
+    return { total: list.length, counts }
+  })
+
+  const filteredEntities = createMemo(() => {
+    const filter = entityFilter()
+    const list = [...(state()?.entities || [])]
+    const filtered = filter === 'all' ? list : list.filter((e) => e.category === filter)
+    filtered.sort((a, b) => {
+      if (a.distance == null && b.distance == null) return 0
+      if (a.distance == null) return 1
+      if (b.distance == null) return -1
+      return a.distance - b.distance
+    })
+    return filtered.slice(0, 40)
+  })
+
+  const recentChat = createMemo(() => {
+    const lines = state()?.chat || []
+    return lines.slice(-12).reverse()
+  })
+
+  const recentLogs = createMemo(() => {
+    const lines = state()?.logs || []
+    return lines.slice(-25).map((l) => l.text).join('\n')
+  })
+
+  const simText = () => {
+    const radius = state()?.chunkRadius
+    if (radius == null) return '—'
+    const despawn = radius >= 6 ? 128 : 44
+    return `${radius} chunks (${despawn}b despawn)`
+  }
+
+  const farmMaxMobCount = createMemo(() => {
+    const mobs = state()?.farm?.mobs || []
+    return mobs.reduce((max, m) => Math.max(max, m.count || 0), 0)
+  })
+
+  function copyText (key: 'coords' | 'seed', text: string) {
+    if (!text) return
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopiedKey(key)
+      setTimeout(() => {
+        if (copiedKey() === key) setCopiedKey(null)
+      }, 1500)
+    }).catch(() => {})
+  }
+
   async function control (action: string) {
     setControlError('')
     try {
       await postJson('/api/control', { action })
     } catch (err) {
       setControlError(err instanceof Error ? err.message : 'The bot did not change')
+    }
+  }
+
+  async function botAct (body: Record<string, unknown>) {
+    setActionError('')
+    try {
+      await postJson('/api/action', body)
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Action failed')
+    }
+  }
+
+  async function toggleSetting (key: SettingToggleKey) {
+    setSettingsError('')
+    const current = Boolean(state()?.settings?.[key])
+    try {
+      await postJson('/api/settings', { action: 'patch', [key]: !current })
+    } catch (err) {
+      setSettingsError(err instanceof Error ? err.message : 'Could not update setting')
     }
   }
 
@@ -102,19 +267,128 @@ export default function StatusScreen () {
 
   return (
     <div class="status-screen">
-      <div class="card-grid">
-        <md-filled-card class="card">
-          <CardTitle title="You" />
-          <p class="coords">{state()?.self ? formatCoord(state()!.self!.x) + '  ' + formatCoord(state()!.self!.y) + '  ' + formatCoord(state()!.self!.z) : '—'}</p>
-          <p class="muted">{state()?.self ? 'Yaw ' + Math.round(state()!.self!.yaw) + '° · ' + (state()!.self!.onGround ? 'on ground' : 'in the air') : 'Waiting for spawn'}</p>
-          <md-linear-progress
-            prop:value={health() == null ? 0 : health()!}
-            prop:max={maxHealth()}
-            aria-label="Health"
-          />
-          <p>{health() == null ? 'Health —' : 'Health ' + health() + ' / ' + maxHealth()}</p>
-          <p class="muted">{sessionText()}</p>
-          <Show when={lastDisconnect()}><p class="muted">{lastDisconnect()}</p></Show>
+      {/* Column 1: Bot Telemetry, Inventory & Automation */}
+      <div class="status-col status-col-primary">
+        <md-filled-card class="card status-card-you">
+          <div class="card-head">
+            <h2 class="card-title">You</h2>
+            <span class={`bot-status-pill status-${statusTone()}`}>
+              <span class="status-dot" />
+              {sessionText()}
+            </span>
+          </div>
+          <div class="coord-row">
+            <Show
+              when={state()?.self}
+              fallback={<p class="coords">—</p>}
+            >
+              {(self) => (
+                <>
+                  <div class="coord-axes mono">
+                    <span><em class="axis-lbl">X</em>{formatCoord(self().x)}</span>
+                    <span><em class="axis-lbl">Y</em>{formatCoord(self().y)}</span>
+                    <span><em class="axis-lbl">Z</em>{formatCoord(self().z)}</span>
+                  </div>
+                  <md-icon-button
+                    aria-label="Copy coordinates"
+                    title="Copy coordinates"
+                    onClick={() => copyText('coords', `${Math.round(self().x)} ${Math.round(self().y)} ${Math.round(self().z)}`)}
+                  >
+                    <NavIcon name={copiedKey() === 'coords' ? 'check' : 'copy'} />
+                  </md-icon-button>
+                </>
+              )}
+            </Show>
+          </div>
+          <p class="muted status-sub">
+            {state()?.self
+              ? `Yaw ${Math.round(state()!.self!.yaw)}° · Pitch ${Math.round(state()!.self!.pitch)}° · ${state()!.self!.onGround ? 'on ground' : 'in the air'}`
+              : 'Waiting for spawn'}
+          </p>
+          <div class={lowHealth() ? 'health-block health-low' : 'health-block'}>
+            <div class="health-row">
+              <span class="muted">Health</span>
+              <span class="mono">{health() == null ? '—' : `${health()} / ${maxHealth()}`}</span>
+            </div>
+            <md-linear-progress
+              prop:value={health() == null ? 0 : health()!}
+              prop:max={maxHealth()}
+              aria-label="Health"
+            />
+          </div>
+
+          <Show when={online()}>
+            <div class="activity-bar">
+              <div class="activity-pills">
+                <Show when={!hasActiveAction()}>
+                  <span class="em-pill muted">Idle</span>
+                </Show>
+                <Show when={botAction()?.follow}>
+                  <span class="em-pill pill-active">Following master</span>
+                </Show>
+                <Show when={botAction()?.mining}>
+                  {(mine) => (
+                    <span class="em-pill pill-active">
+                      Mining {mine().x}, {mine().y}, {mine().z}
+                    </span>
+                  )}
+                </Show>
+                <Show when={botAction()?.path?.length}>
+                  <span class="em-pill pill-active">
+                    {botAction()!.pathLabel || 'Walking'} ({botAction()!.path.length} steps)
+                  </span>
+                </Show>
+                <Show when={botAction()?.moving && !botAction()?.path?.length}>
+                  <span class="em-pill pill-active">Moving</span>
+                </Show>
+                <Show when={botAction()?.sneaking}>
+                  <span class="em-pill pill-active">Sneaking</span>
+                </Show>
+              </div>
+              <Show when={hasActiveAction()}>
+                <md-filled-tonal-button onClick={() => botAct({ action: 'stop' })}>
+                  <NavIcon name="stop" slot="icon" />
+                  Stop action
+                </md-filled-tonal-button>
+              </Show>
+            </div>
+            <div class="quick-actions">
+              <md-filled-tonal-button
+                onClick={() => botAct({ action: 'follow', enabled: !botAction()?.follow })}
+              >
+                <NavIcon name="follow" slot="icon" />
+                {botAction()?.follow ? 'Unfollow' : 'Follow'}
+              </md-filled-tonal-button>
+              <md-filled-tonal-button
+                onClick={() => botAct({ action: 'sneak', enabled: !botAction()?.sneaking })}
+              >
+                {botAction()?.sneaking ? 'Stand' : 'Sneak'}
+              </md-filled-tonal-button>
+              <Show when={state()?.settings?.home}>
+                <md-filled-tonal-button
+                  title={`Go home (${formatPoint(state()?.settings?.home)})`}
+                  onClick={() => botAct({ action: 'go_home' })}
+                >
+                  <NavIcon name="home_pin" slot="icon" />
+                  Go home
+                </md-filled-tonal-button>
+              </Show>
+              <md-filled-tonal-button onClick={() => botAct({ action: 'save_home' })}>
+                Save home
+              </md-filled-tonal-button>
+              <Show when={state()?.settings?.bed}>
+                <md-filled-tonal-button
+                  title={`Tap bed (${formatPoint(state()?.settings?.bed)})`}
+                  onClick={() => botAct({ action: 'tap_bed' })}
+                >
+                  <NavIcon name="bed" slot="icon" />
+                  Bed
+                </md-filled-tonal-button>
+              </Show>
+            </div>
+          </Show>
+
+          <Show when={lastDisconnect()}><p class="muted status-sub">{lastDisconnect()}</p></Show>
           <div class="row">
             <Show when={!running()}><md-filled-button onClick={() => control('start')}>Start</md-filled-button></Show>
             <Show when={running()}>
@@ -122,111 +396,313 @@ export default function StatusScreen () {
               <md-filled-tonal-button onClick={() => control('restart')}>Restart</md-filled-tonal-button>
             </Show>
           </div>
+          {actionError() && <p class="error">{actionError()}</p>}
           {controlError() && <p class="error">{controlError()}</p>}
         </md-filled-card>
-        <md-filled-card class="card">
-          <CardTitle title="World" />
-          <dl class="facts">
-            <div><dt>Dimension</dt><dd>{state()?.dimension || '—'}</dd></div>
-            <div><dt>Game mode</dt><dd>{state()?.gamemode || '—'}</dd></div>
-            <div><dt>Seed</dt><dd class="mono">{state()?.seed || '—'}</dd></div>
-            <div><dt>Server</dt><dd class="mono">{state()?.host ? state()!.host + ':' + state()!.port : '—'}</dd></div>
-          </dl>
+
+        <md-filled-card class="card status-card-inv">
+          <div class="card-head">
+            <h2 class="card-title">Inventory</h2>
+            <div class="card-head-actions">
+              <span class="card-meta habbo-meta">
+                {heldItem() && !heldItem()!.empty ? `${heldItem()!.name} ×${heldItem()!.count || 1}` : 'Empty hand'}
+              </span>
+              <Show when={usedSlots()}>
+                {(usage) => <span class="card-meta">{usage().used}/{usage().total}</span>}
+              </Show>
+              <md-icon-button
+                aria-label="Refresh inventory"
+                disabled={!online()}
+                onClick={() => invAction({ action: 'refresh' })}
+              >
+                <NavIcon name="refresh" />
+              </md-icon-button>
+            </div>
+          </div>
+          <Show
+            when={inv()?.synced ? inv() : null}
+            fallback={<p class="empty">{online() ? 'Press refresh to sync inventory from the server.' : 'Bot is offline.'}</p>}
+          >
+            {(data) => (
+              <div class="inv-wrap">
+                <div class="inv-equip-row">
+                  <div>
+                    <p class="inv-section-label">Armor</p>
+                    <div class="inv-grid inv-armor">
+                      <For each={data().armor}>{(slot) => renderSlot(slot, false)}</For>
+                    </div>
+                  </div>
+                  <div>
+                    <p class="inv-section-label">Offhand</p>
+                    <div class="inv-grid inv-offhand">
+                      <For each={data().offhand}>{(slot) => renderSlot(slot, false)}</For>
+                    </div>
+                  </div>
+                </div>
+                <p class="inv-section-label">Hotbar (tap to hold)</p>
+                <div class="inv-grid inv-hotbar">
+                  <For each={data().hotbar}>
+                    {(slot) => renderSlot(slot, slot.slot === data().selectedSlot, () => invAction({ action: 'select', slot: slot.slot }))}
+                  </For>
+                </div>
+                <p class="inv-section-label">Bag (tap item to swap to hand)</p>
+                <div class="inv-grid inv-bag">
+                  <For each={data().inventory}>
+                    {(slot) => renderSlot(slot, false, slot.empty ? undefined : () => invAction({ action: 'equip', slot: slot.slot }))}
+                  </For>
+                </div>
+              </div>
+            )}
+          </Show>
+          {invError() && <p class="error">{invError()}</p>}
+        </md-filled-card>
+
+        <md-filled-card class="card status-card-auto">
+          <div class="card-head">
+            <h2 class="card-title">Automation</h2>
+            <span class="card-meta">
+              {state()?.settings?.master ? `Master: ${state()!.settings.master}` : 'No master'}
+              {state()?.settings?.prefix ? ` · Prefix ${state()!.settings.prefix}` : ''}
+            </span>
+          </div>
+          <div class="toggle-chip-row">
+            <For each={AUTOMATION_TOGGLES}>{(item) => {
+              const active = () => Boolean(state()?.settings?.[item.key])
+              return (
+                <button
+                  type="button"
+                  class={active() ? 'toggle-chip on' : 'toggle-chip'}
+                  onClick={() => toggleSetting(item.key)}
+                >
+                  <span class="toggle-chip-dot" />
+                  {item.label}
+                </button>
+              )
+            }}</For>
+          </div>
+          {settingsError() && <p class="error">{settingsError()}</p>}
         </md-filled-card>
       </div>
-      <md-filled-card class="card">
-        <CardTitle title="Players" meta={state()?.players?.length || 0} />
-        <Show when={!state()?.players?.length}><p class="empty">Nobody else is on the player list yet.</p></Show>
-        <md-list class="dense-list">
-          <For each={state()?.players || []}>{(player) => (
-            <md-list-item>
-              <span slot="start" class="pixel-pin-slot">
-                <PixelPin
-                  color={player.self ? 'var(--md-sys-color-primary)' : (player.color || '#89d7a6')}
-                  hidden={player.hidden}
-                  label={player.name || 'Player'}
-                />
-              </span>
-              <div slot="headline">{player.name || 'Player'}</div>
-              <div slot="supporting-text">{formatDistance(player.distance) + ' · ' + placeLabel(player)}</div>
-              <Show when={player.master}>
-                <div slot="trailing-supporting-text">master</div>
-              </Show>
-            </md-list-item>
-          )}</For>
-        </md-list>
-      </md-filled-card>
-      <md-filled-card class="card">
-        <div class="card-head">
-          <h2 class="card-title">Inventory</h2>
-          <div class="card-head-actions">
-            <span class="card-meta habbo-meta">
-              {heldItem() && !heldItem()!.empty ? `${heldItem()!.name} ×${heldItem()!.count || 1}` : 'Empty hand'}
-            </span>
-            <md-icon-button
-              aria-label="Refresh inventory"
-              disabled={state()?.status !== 'online'}
-              onClick={() => invAction({ action: 'refresh' })}
-            >
-              <NavIcon name="refresh" />
-            </md-icon-button>
-          </div>
-        </div>
-        <Show
-          when={inv()?.synced ? inv() : null}
-          fallback={<p class="empty">{state()?.status === 'online' ? 'Press refresh to sync inventory from the server.' : 'Bot is offline.'}</p>}
-        >
-          {(data) => (
-            <div class="inv-wrap">
-              <div class="inv-equip-row">
-                <div class="inv-grid inv-armor">
-                  <For each={data().armor}>{(slot) => renderSlot(slot, false)}</For>
-                </div>
-                <div class="inv-grid inv-offhand">
-                  <For each={data().offhand}>{(slot) => renderSlot(slot, false)}</For>
-                </div>
-              </div>
-              <p class="inv-section-label">Hotbar (tap to hold)</p>
-              <div class="inv-grid inv-hotbar">
-                <For each={data().hotbar}>
-                  {(slot) => renderSlot(slot, slot.slot === data().selectedSlot, () => invAction({ action: 'select', slot: slot.slot }))}
-                </For>
-              </div>
-              <p class="inv-section-label">Bag (tap item to swap to hand)</p>
-              <div class="inv-grid inv-bag">
-                <For each={data().inventory}>
-                  {(slot) => renderSlot(slot, false, slot.empty ? undefined : () => invAction({ action: 'equip', slot: slot.slot }))}
-                </For>
-              </div>
+
+      {/* Column 2: World, Farm & Live Feed */}
+      <div class="status-col status-col-secondary">
+        <md-filled-card class="card status-card-world">
+          <CardTitle title="World" />
+          <dl class="facts">
+            <div><dt>Dimension</dt><dd>{formatDimension(state()?.dimension)}</dd></div>
+            <div><dt>Game mode</dt><dd>{formatGamemode(state()?.gamemode)}</dd></div>
+            <div><dt>Server</dt><dd class="mono">{state()?.host ? state()!.host + ':' + state()!.port : '—'}</dd></div>
+            <div>
+              <dt>Seed</dt>
+              <dd class="fact-copy">
+                <span class="mono">{state()?.seed || '—'}</span>
+                <Show when={state()?.seed}>
+                  <button
+                    type="button"
+                    class="inline-copy-btn"
+                    aria-label="Copy seed"
+                    title="Copy seed"
+                    onClick={() => copyText('seed', state()!.seed!)}
+                  >
+                    <NavIcon name={copiedKey() === 'seed' ? 'check' : 'copy'} />
+                  </button>
+                </Show>
+              </dd>
             </div>
-          )}
-        </Show>
-        {invError() && <p class="error">{invError()}</p>}
-      </md-filled-card>
-      <md-filled-card class="card">
-        <div class="card-head">
-          <h2 class="card-title">Farm</h2>
-          <div class="card-head-actions">
-            <span class="card-meta">
-              {`${state()?.farm?.total || 0} · ${state()?.farm?.perMin || 0}/m · ${state()?.farm?.perHour || 0}/h`}
-            </span>
-            <md-filled-tonal-button onClick={resetFarm}>Reset</md-filled-tonal-button>
+            <div><dt>Sim distance</dt><dd>{simText()}</dd></div>
+            <div><dt>Home</dt><dd class="mono">{formatPoint(state()?.settings?.home)}</dd></div>
+            <div><dt>Bed</dt><dd class="mono">{formatPoint(state()?.settings?.bed)}</dd></div>
+          </dl>
+        </md-filled-card>
+
+        <md-filled-card class="card status-card-farm">
+          <div class="card-head">
+            <h2 class="card-title">Farm</h2>
+            <div class="card-head-actions">
+              <md-filled-tonal-button
+                disabled={!state()?.farm?.total}
+                onClick={resetFarm}
+              >
+                Reset
+              </md-filled-tonal-button>
+            </div>
           </div>
-        </div>
-        <Show when={!state()?.farm?.mobs?.length}><p class="empty">No mobs have died in view yet.</p></Show>
-        <md-list class="dense-list">
-          <For each={state()?.farm?.mobs || []}>{(mob) => (
-            <md-list-item>
-              <div slot="headline">{mob.name || mob.type || 'Unknown'}</div>
-              <div slot="trailing-supporting-text">{mob.count}</div>
-            </md-list-item>
-          )}</For>
-        </md-list>
-        <Show when={state()?.farm?.since && state()?.farm?.total}>
-          <p class="muted">Since {new Date(state()!.farm.since!).toLocaleString(undefined, { hourCycle: 'h23' })}</p>
-        </Show>
-        {farmError() && <p class="error">{farmError()}</p>}
-      </md-filled-card>
+          <div class="kpi-row">
+            <div class="kpi">
+              <span class="kpi-val">{state()?.farm?.total || 0}</span>
+              <span class="kpi-lbl">Total kills</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-val">{state()?.farm?.perMin || 0}</span>
+              <span class="kpi-lbl">Per min</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-val">{state()?.farm?.perHour || 0}</span>
+              <span class="kpi-lbl">Per hour</span>
+            </div>
+          </div>
+          <Show when={!state()?.farm?.mobs?.length}><p class="empty">No mobs have died in view yet.</p></Show>
+          <div class="farm-mob-list">
+            <For each={state()?.farm?.mobs || []}>{(mob) => {
+              const pct = () => farmMaxMobCount() > 0 ? Math.round((mob.count / farmMaxMobCount()) * 100) : 0
+              return (
+                <div class="farm-mob-row">
+                  <span class="farm-mob-name">{mob.name || mob.type || 'Unknown'}</span>
+                  <div class="bar-track">
+                    <div class="bar-fill" style={{ width: `${pct()}%` }} />
+                  </div>
+                  <span class="farm-mob-count mono">{mob.count}</span>
+                </div>
+              )
+            }}</For>
+          </div>
+          <Show when={state()?.farm?.since && state()?.farm?.total}>
+            <p class="muted status-sub">Since {new Date(state()!.farm.since!).toLocaleString(undefined, { hourCycle: 'h23' })}</p>
+          </Show>
+          {farmError() && <p class="error">{farmError()}</p>}
+        </md-filled-card>
+      </div>
+
+      {/* Column 3: Players & Nearby Entities */}
+      <div class="status-col status-col-radar">
+        <md-filled-card class="card status-card-players">
+          <CardTitle title="Players" meta={sortedPlayers().length} />
+          <Show when={!sortedPlayers().length}><p class="empty">Nobody else is on the player list yet.</p></Show>
+          <div class="card-scroll-list">
+            <md-list class="dense-list">
+              <For each={sortedPlayers()}>{(player) => (
+                <md-list-item>
+                  <span slot="start" class="pixel-pin-slot">
+                    <PixelPin
+                      color={player.self ? 'var(--md-sys-color-primary)' : (player.color || '#89d7a6')}
+                      hidden={player.hidden}
+                      label={player.name || 'Player'}
+                    />
+                  </span>
+                  <div slot="headline" class="player-headline">
+                    <span>{player.name || 'Player'}</span>
+                    <Show when={player.self}><span class="player-badge self">you</span></Show>
+                    <Show when={player.master}><span class="player-badge master">master</span></Show>
+                  </div>
+                  <div slot="supporting-text">
+                    {formatDistance(player.distance) + ' · ' + placeLabel(player)}
+                    {player.hasPosition ? ` · (${Math.round(player.x)}, ${Math.round(player.y)}, ${Math.round(player.z)})` : ''}
+                  </div>
+                  <Show when={online() && !player.self && player.hasPosition}>
+                    <md-icon-button
+                      slot="end"
+                      aria-label={`Look at ${player.name || 'player'}`}
+                      title={`Look at ${player.name || 'player'}`}
+                      onClick={() => botAct({ action: 'look_at', x: player.x, y: player.y + 1.6, z: player.z })}
+                    >
+                      <NavIcon name="pov" />
+                    </md-icon-button>
+                  </Show>
+                </md-list-item>
+              )}</For>
+            </md-list>
+          </div>
+        </md-filled-card>
+
+        <md-filled-card class="card status-card-entities">
+          <CardTitle title="Nearby Entities" meta={entityCounts().total} />
+          <Show
+            when={online() && entityCounts().total > 0}
+            fallback={<p class="empty">{online() ? 'No entities in view.' : 'Bot is offline.'}</p>}
+          >
+            <div class="filter-chip-row">
+              <button
+                type="button"
+                class={entityFilter() === 'all' ? 'filter-chip active' : 'filter-chip'}
+                onClick={() => setEntityFilter('all')}
+              >
+                All ({entityCounts().total})
+              </button>
+              <For each={ENTITY_CATEGORIES.filter((c) => entityCounts().counts[c.key] > 0)}>
+                {(cat) => (
+                  <button
+                    type="button"
+                    class={entityFilter() === cat.key ? 'filter-chip active' : 'filter-chip'}
+                    onClick={() => setEntityFilter(cat.key)}
+                  >
+                    {entityCounts().counts[cat.key]} {cat.label}
+                  </button>
+                )}
+              </For>
+            </div>
+            <div class="card-scroll-list">
+              <md-list class="dense-list">
+                <For each={filteredEntities()}>{(ent) => (
+                  <md-list-item>
+                    <div slot="headline" class="player-headline">
+                      <span>{ent.nametag || ent.name || ent.type}</span>
+                      <span class="player-badge">{ent.category}</span>
+                    </div>
+                    <div slot="supporting-text">
+                      {formatDistance(ent.distance)} · ({Math.round(ent.x)}, {Math.round(ent.y)}, {Math.round(ent.z)})
+                    </div>
+                    <md-icon-button
+                      slot="end"
+                      aria-label={`Look at ${ent.name || ent.type}`}
+                      title={`Look at ${ent.name || ent.type}`}
+                      onClick={() => botAct({ action: 'look_at', x: ent.x, y: ent.y + 0.8, z: ent.z })}
+                    >
+                      <NavIcon name="pov" />
+                    </md-icon-button>
+                  </md-list-item>
+                )}</For>
+              </md-list>
+            </div>
+          </Show>
+        </md-filled-card>
+      </div>
+
+      {/* Column 4 (2K) / Flows into Col 2 on smaller screens: Live Feed */}
+      <div class="status-col status-col-feed">
+        <md-filled-card class="card status-card-feed">
+          <div class="card-head">
+            <h2 class="card-title">Live Feed</h2>
+            <div class="card-head-actions">
+              <div class="seg-tabs">
+                <button
+                  type="button"
+                  class={feedTab() === 'chat' ? 'seg-tab active' : 'seg-tab'}
+                  onClick={() => setFeedTab('chat')}
+                >
+                  Chat
+                </button>
+                <button
+                  type="button"
+                  class={feedTab() === 'logs' ? 'seg-tab active' : 'seg-tab'}
+                  onClick={() => setFeedTab('logs')}
+                >
+                  Logs
+                </button>
+              </div>
+              <md-icon-button
+                aria-label="Open full chat"
+                title="Open full chat"
+                onClick={() => navigate('/chat')}
+              >
+                <NavIcon name="arrow" />
+              </md-icon-button>
+            </div>
+          </div>
+          <Show when={feedTab() === 'chat'}>
+            <Show
+              when={recentChat().length}
+              fallback={<p class="empty">No recent chat messages.</p>}
+            >
+              <ul class="mini-chat-list">
+                <For each={recentChat()}>{(line) => <ChatRow line={line} />}</For>
+              </ul>
+            </Show>
+          </Show>
+          <Show when={feedTab() === 'logs'}>
+            <pre class="control-log mini-log">{recentLogs() || 'Waiting for logs...'}</pre>
+          </Show>
+        </md-filled-card>
+      </div>
     </div>
   )
 }

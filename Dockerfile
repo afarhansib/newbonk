@@ -1,4 +1,5 @@
-FROM node:24-bookworm-slim
+# syntax=docker/dockerfile:1.7
+FROM node:24-bookworm-slim AS deps
 
 # raknet-native (default) needs a native build at npm install
 RUN apt-get update \
@@ -6,24 +7,36 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev
+RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev
 
-COPY web-next/package.json web-next/package-lock.json ./web-next/
-RUN npm --prefix web-next ci
-
-COPY index.js ./
+FROM deps AS biome
 COPY vendor ./vendor
 COPY native ./native
-COPY scripts ./scripts
+COPY scripts/build-biome.sh ./scripts/build-biome.sh
 RUN bash scripts/build-biome.sh
-COPY lib ./lib
-COPY web-next ./web-next
-RUN npm --prefix web-next run build \
-  && rm -rf web-next/node_modules
 
+FROM node:24-bookworm-slim AS web
+WORKDIR /app/web-next
+COPY web-next/package.json web-next/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci
+COPY web-next ./
+RUN npm run build
+
+FROM node:24-bookworm-slim AS runtime
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
 ENV NODE_ENV=production
+
+COPY --from=deps /app/node_modules ./node_modules
+COPY --from=biome /app/build/biome.node ./build/biome.node
+COPY package.json index.js ./
+COPY scripts ./scripts
+COPY lib ./lib
+COPY --from=web /app/web-next/dist ./web-next/dist
 
 # Mount .env and ./data at runtime (docker-compose.yml)
 CMD ["node", "index.js"]

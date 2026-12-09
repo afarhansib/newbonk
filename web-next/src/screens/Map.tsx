@@ -13,9 +13,12 @@ import {
   WorldMap
 } from '../map'
 import {
+  despawnRadiusForSim,
   type EntityFilters,
   type HoverInfo3D,
   type SectionSize,
+  SPAWN_MIN_RADIUS,
+  type SpawnAnchor,
   type TracerCategory,
   type TracerFilters,
   WorldMap3D
@@ -41,6 +44,10 @@ const SIZE3D_KEY = 'newbonk-map-3d-size'
 const PANEL3D_KEY = 'newbonk-map-3d-panel'
 const HANDS_KEY = 'newbonk-map-hands'
 const TRACERS_KEY = 'newbonk-map-3d-tracers'
+const SPAWN_AREA_KEY = 'newbonk-map-3d-spawn-area'
+const SPAWN_OPACITY_KEY = 'newbonk-map-3d-spawn-opacity'
+const SPAWN_ANCHOR_KEY = 'newbonk-map-3d-spawn-anchor'
+const ORTHO_KEY = 'newbonk-map-3d-ortho'
 
 type ClickAction = 'inspect' | 'aim' | 'goto' | 'mine' | 'bed'
 
@@ -115,6 +122,26 @@ function loadSectionSize (): SectionSize {
   return 32
 }
 
+function loadSpawnOpacity (): number {
+  const raw = Number(sessionStorage.getItem(SPAWN_OPACITY_KEY))
+  if (Number.isFinite(raw) && raw >= 0 && raw <= 1) return raw
+  return 0.3
+}
+
+function loadSpawnAnchor (): SpawnAnchor | null {
+  try {
+    const raw = sessionStorage.getItem(SPAWN_ANCHOR_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<SpawnAnchor>
+    if (Number.isFinite(parsed.x) && Number.isFinite(parsed.y) && Number.isFinite(parsed.z)) {
+      return { x: Math.round(parsed.x!), y: Math.round(parsed.y!), z: Math.round(parsed.z!) }
+    }
+  } catch {
+    /* ignore */
+  }
+  return null
+}
+
 type MapMode = '2d' | '3d'
 
 function loadUnit (): SelectUnit {
@@ -163,9 +190,16 @@ export default function MapScreen (props: { active: boolean }) {
   const [showGlass, setShowGlass] = createSignal(sessionStorage.getItem(GLASS_KEY) !== '0')
   const [showWater, setShowWater] = createSignal(sessionStorage.getItem(WATER_KEY) !== '0')
   const [showEntities, setShowEntities] = createSignal(sessionStorage.getItem(ENTITIES_KEY) !== '0')
+  const [showSpawnArea, setShowSpawnArea] = createSignal(sessionStorage.getItem(SPAWN_AREA_KEY) === '1')
+  const [spawnOpacity, setSpawnOpacity] = createSignal(loadSpawnOpacity())
+  const [spawnAnchor, setSpawnAnchor] = createSignal<SpawnAnchor | null>(loadSpawnAnchor())
+  const [pickSpawnMode, setPickSpawnMode] = createSignal(false)
+  const [nudgeStep, setNudgeStep] = createSignal<1 | 4 | 16>(1)
+  const [copiedAnchor, setCopiedAnchor] = createSignal(false)
   const [entityFilters, setEntityFilters] = createSignal(loadEntityFilters())
   const [tracerFilters, setTracerFilters] = createSignal<TracerFilters>(loadTracerFilters())
   const [povMode, setPovMode] = createSignal(false)
+  const [orthoMode, setOrthoMode] = createSignal(sessionStorage.getItem(ORTHO_KEY) === '1')
   const [sectionSize, setSectionSize] = createSignal<SectionSize>(loadSectionSize())
   const [show3dPanel, setShow3dPanel] = createSignal(sessionStorage.getItem(PANEL3D_KEY) === '1')
   const [showHands, setShowHands] = createSignal(sessionStorage.getItem(HANDS_KEY) === '1')
@@ -243,6 +277,15 @@ export default function MapScreen (props: { active: boolean }) {
   }
 
   function handle3dClick (info: HoverInfo3D) {
+    if (pickSpawnMode()) {
+      updateSpawnAnchor({
+        x: info.x,
+        y: info.kind === 'block' ? info.y + 1 : info.y,
+        z: info.z
+      })
+      if (!showSpawnArea()) toggleSpawnArea()
+      return
+    }
     const act = clickAction()
     if (act === 'inspect') return
     if (act === 'aim') {
@@ -304,9 +347,13 @@ export default function MapScreen (props: { active: boolean }) {
     map3d.setShowGlass(showGlass())
     map3d.setShowWater(showWater())
     map3d.setShowEntities(showEntities())
+    map3d.setShowSpawnArea(showSpawnArea())
+    map3d.setSpawnAreaOpacity(spawnOpacity())
+    map3d.setSpawnAnchor(spawnAnchor())
     map3d.setEntityFilters(entityFilters())
     map3d.setTracerFilters(tracerFilters())
     map3d.setPovMode(povMode())
+    map3d.setOrthoMode(orthoMode())
     map3d.setSectionSize(sectionSize())
     map3d.start()
     const observer = new ResizeObserver(() => {
@@ -370,6 +417,22 @@ export default function MapScreen (props: { active: boolean }) {
   })
 
   createEffect(() => {
+    map3d?.setShowSpawnArea(showSpawnArea())
+  })
+
+  createEffect(() => {
+    map3d?.setSpawnAreaOpacity(spawnOpacity())
+  })
+
+  createEffect(() => {
+    map3d?.setSpawnAnchor(spawnAnchor())
+  })
+
+  createEffect(() => {
+    if (!showSpawnArea() || mode() !== '3d') setPickSpawnMode(false)
+  })
+
+  createEffect(() => {
     map3d?.setEntityFilters(entityFilters())
   })
 
@@ -382,8 +445,104 @@ export default function MapScreen (props: { active: boolean }) {
   })
 
   createEffect(() => {
+    map3d?.setOrthoMode(orthoMode())
+  })
+
+  createEffect(() => {
     map3d?.setSectionSize(sectionSize())
   })
+
+  function toggleSpawnArea () {
+    const next = !showSpawnArea()
+    setShowSpawnArea(next)
+    sessionStorage.setItem(SPAWN_AREA_KEY, next ? '1' : '0')
+  }
+
+  function setProjection (ortho: boolean) {
+    setOrthoMode(ortho)
+    sessionStorage.setItem(ORTHO_KEY, ortho ? '1' : '0')
+    if (ortho && povMode()) setPovMode(false)
+  }
+
+  function updateSpawnOpacity (next: number) {
+    const clamped = Math.max(0, Math.min(1, next))
+    setSpawnOpacity(clamped)
+    sessionStorage.setItem(SPAWN_OPACITY_KEY, String(clamped))
+  }
+
+  function botStandBlock (): SpawnAnchor | null {
+    const self = state()?.self
+    if (!self) return null
+    return {
+      x: Math.floor(self.x),
+      y: Math.floor(self.y - 1.62),
+      z: Math.floor(self.z)
+    }
+  }
+
+  function activeSpawnCenter (): SpawnAnchor | null {
+    return spawnAnchor() ?? botStandBlock()
+  }
+
+  function updateSpawnAnchor (next: SpawnAnchor | null) {
+    if (!next) {
+      setSpawnAnchor(null)
+      sessionStorage.removeItem(SPAWN_ANCHOR_KEY)
+      return
+    }
+    const clean = { x: Math.round(next.x), y: Math.round(next.y), z: Math.round(next.z) }
+    setSpawnAnchor(clean)
+    sessionStorage.setItem(SPAWN_ANCHOR_KEY, JSON.stringify(clean))
+  }
+
+  function pinSpawnAtBot () {
+    updateSpawnAnchor(botStandBlock() ?? { x: 0, y: 64, z: 0 })
+  }
+
+  function nudgeSpawn (dx: number, dy: number, dz: number) {
+    const base = activeSpawnCenter() ?? { x: 0, y: 64, z: 0 }
+    updateSpawnAnchor({ x: base.x + dx, y: base.y + dy, z: base.z + dz })
+  }
+
+  function setSpawnAxis (axis: 'x' | 'y' | 'z', rawValue: string) {
+    const trimmed = rawValue.trim()
+    if (!trimmed || trimmed === '-') return
+    const n = Math.round(Number(trimmed))
+    if (!Number.isFinite(n)) return
+    const base = activeSpawnCenter() ?? { x: 0, y: 64, z: 0 }
+    updateSpawnAnchor({ ...base, [axis]: n })
+  }
+
+  function focusSpawnCenter () {
+    const c = activeSpawnCenter()
+    if (!c) return
+    setPovMode(false)
+    map3d?.focusPoint(c.x + 0.5, c.y + 1.62, c.z + 0.5)
+  }
+
+  function copySpawnCoords () {
+    const c = activeSpawnCenter()
+    if (!c) return
+    void navigator.clipboard?.writeText(`${c.x} ${c.y} ${c.z}`)
+    setCopiedAnchor(true)
+    window.setTimeout(() => setCopiedAnchor(false), 1500)
+  }
+
+  function spawnCenterInfo () {
+    state()?.terrainRev
+    loading3d()
+    const center = activeSpawnCenter()
+    if (!center) return null
+    const feetBlock = map3d?.inspectBlock(center.x, center.y, center.z) ?? null
+    const floorBlock = map3d?.inspectBlock(center.x, center.y - 1, center.z) ?? null
+    const bot = botStandBlock()
+    const pinned = spawnAnchor() != null
+    const dx = pinned && bot ? center.x - bot.x : 0
+    const dy = pinned && bot ? center.y - bot.y : 0
+    const dz = pinned && bot ? center.z - bot.z : 0
+    const dist = pinned && bot ? Math.hypot(dx, dy, dz) : null
+    return { center, pinned, feetBlock, floorBlock, dx, dy, dz, dist }
+  }
 
   function toggleEntityFilter (key: EntityCategory) {
     const next = { ...entityFilters(), [key]: !entityFilters()[key] }
@@ -558,6 +717,12 @@ export default function MapScreen (props: { active: boolean }) {
               onClick={() => setPovMode(!povMode())}
             />
             <ToolBtn
+              icon="ortho"
+              label={orthoMode() ? 'Switch to perspective camera' : 'Switch to orthographic camera'}
+              active={orthoMode() && !povMode()}
+              onClick={() => setProjection(!orthoMode())}
+            />
+            <ToolBtn
               icon="cull"
               label={cullFaces() ? 'Disable cutaway culling' : 'Enable cutaway culling'}
               active={cullFaces()}
@@ -586,6 +751,12 @@ export default function MapScreen (props: { active: boolean }) {
                 setShowEntities(next)
                 sessionStorage.setItem(ENTITIES_KEY, next ? '1' : '0')
               }}
+            />
+            <ToolBtn
+              icon="spawn-area"
+              label={showSpawnArea() ? 'Hide player spawn area' : 'Show player spawn area'}
+              active={showSpawnArea()}
+              onClick={toggleSpawnArea}
             />
             <ToolBtn
               icon="layers"
@@ -656,7 +827,7 @@ export default function MapScreen (props: { active: boolean }) {
             </div>
           )}
         </Show>
-        <Show when={showHands() || (mode() === '3d' && show3dPanel()) || (mode() === '2d' && (selectOn() || showStructures()))}>
+        <Show when={showHands() || (mode() === '3d' && (show3dPanel() || showSpawnArea())) || (mode() === '2d' && (selectOn() || showStructures()))}>
           <div class="map-left-panels" onPointerDown={(event) => event.stopPropagation()}>
             <Show when={showHands()}>
               <div class="map-controls">
@@ -802,6 +973,25 @@ export default function MapScreen (props: { active: boolean }) {
                     )}
                   </For>
                 </div>
+                <p class="map-area-label">Camera</p>
+                <div class="map-area-modes">
+                  <button
+                    type="button"
+                    class={!orthoMode() ? 'map-area-mode on' : 'map-area-mode'}
+                    aria-pressed={!orthoMode() ? 'true' : 'false'}
+                    onClick={() => setProjection(false)}
+                  >
+                    Perspective
+                  </button>
+                  <button
+                    type="button"
+                    class={orthoMode() ? 'map-area-mode on' : 'map-area-mode'}
+                    aria-pressed={orthoMode() ? 'true' : 'false'}
+                    onClick={() => setProjection(true)}
+                  >
+                    Orthographic
+                  </button>
+                </div>
                 <p class="map-area-label">Entities ({state()?.entities?.length || 0} nearby)</p>
                 <div class="map-structure-filters">
                   <For each={ENTITY_FILTER_DEFS}>
@@ -838,7 +1028,181 @@ export default function MapScreen (props: { active: boolean }) {
                     )}
                   </For>
                 </div>
+                <p class="map-area-label">Player Spawn Area</p>
+                <div class="map-area-modes">
+                  <button
+                    type="button"
+                    class={showSpawnArea() ? 'map-area-mode on' : 'map-area-mode'}
+                    aria-pressed={showSpawnArea() ? 'true' : 'false'}
+                    onClick={toggleSpawnArea}
+                  >
+                    {showSpawnArea() ? 'On' : 'Off'}
+                  </button>
+                </div>
                 <p class="map-area-hint">Drag to orbit · Right/Shift-drag to pan · Scroll to zoom</p>
+              </div>
+            </Show>
+            <Show when={mode() === '3d' && showSpawnArea()}>
+              <div class="map-spawn-panel">
+                <p class="map-area-label">Player Spawn Area</p>
+                <div class="map-area-modes">
+                  <button
+                    type="button"
+                    class={!spawnAnchor() ? 'map-area-mode on' : 'map-area-mode'}
+                    aria-pressed={!spawnAnchor() ? 'true' : 'false'}
+                    onClick={() => { setPickSpawnMode(false); updateSpawnAnchor(null) }}
+                  >
+                    Follow Bot
+                  </button>
+                  <button
+                    type="button"
+                    class={spawnAnchor() ? 'map-area-mode on' : 'map-area-mode'}
+                    aria-pressed={spawnAnchor() ? 'true' : 'false'}
+                    onClick={pinSpawnAtBot}
+                  >
+                    Pin Here
+                  </button>
+                  <button
+                    type="button"
+                    class={pickSpawnMode() ? 'map-area-mode on' : 'map-area-mode'}
+                    aria-pressed={pickSpawnMode() ? 'true' : 'false'}
+                    onClick={() => setPickSpawnMode(!pickSpawnMode())}
+                  >
+                    Pick Block
+                  </button>
+                  <button
+                    type="button"
+                    class="map-area-mode"
+                    disabled={!activeSpawnCenter()}
+                    onClick={focusSpawnCenter}
+                  >
+                    Focus
+                  </button>
+                </div>
+                <Show when={pickSpawnMode()}>
+                  <p class="map-area-hint">Click any block on the 3D map to place the sphere center.</p>
+                </Show>
+                <div class="map-area-modes">
+                  <For each={[1, 4, 16] as const}>
+                    {(step) => (
+                      <button
+                        type="button"
+                        class={nudgeStep() === step ? 'map-area-mode on' : 'map-area-mode'}
+                        aria-pressed={nudgeStep() === step ? 'true' : 'false'}
+                        onClick={() => setNudgeStep(step)}
+                      >
+                        ±{step}
+                      </button>
+                    )}
+                  </For>
+                </div>
+                <div class="map-coord-grid">
+                  <For each={(['x', 'y', 'z'] as const)}>
+                    {(axis) => (
+                      <div class="map-coord-row">
+                        <span class="map-coord-axis">{axis.toUpperCase()}</span>
+                        <button
+                          type="button"
+                          class="map-coord-btn"
+                          aria-label={`Decrease ${axis}`}
+                          onClick={() => nudgeSpawn(
+                            axis === 'x' ? -nudgeStep() : 0,
+                            axis === 'y' ? -nudgeStep() : 0,
+                            axis === 'z' ? -nudgeStep() : 0
+                          )}
+                        >
+                          −
+                        </button>
+                        <input
+                          type="number"
+                          step="1"
+                          class="map-coord-input"
+                          aria-label={`Spawn center ${axis.toUpperCase()}`}
+                          value={activeSpawnCenter()?.[axis] ?? 0}
+                          onInput={(e) => setSpawnAxis(axis, e.currentTarget.value)}
+                          onChange={(e) => setSpawnAxis(axis, e.currentTarget.value)}
+                        />
+                        <button
+                          type="button"
+                          class="map-coord-btn"
+                          aria-label={`Increase ${axis}`}
+                          onClick={() => nudgeSpawn(
+                            axis === 'x' ? nudgeStep() : 0,
+                            axis === 'y' ? nudgeStep() : 0,
+                            axis === 'z' ? nudgeStep() : 0
+                          )}
+                        >
+                          +
+                        </button>
+                      </div>
+                    )}
+                  </For>
+                </div>
+                <Show when={spawnCenterInfo()}>
+                  {(info) => (
+                    <>
+                      <dl class="map-area-stats">
+                        <div>
+                          <dt>Mode</dt>
+                          <dd>{info().pinned ? 'Pinned' : 'Following bot'}</dd>
+                        </div>
+                        <div>
+                          <dt>Stand (feet)</dt>
+                          <dd>
+                            {info().center.x}, {info().center.y}, {info().center.z}
+                            {info().feetBlock ? ` · ${info().feetBlock}` : ''}
+                          </dd>
+                        </div>
+                        <div class="map-area-span">
+                          <dt>Floor (Y−1)</dt>
+                          <dd>
+                            {info().center.x}, {info().center.y - 1}, {info().center.z}
+                            {info().floorBlock ? ` · ${info().floorBlock}` : ''}
+                          </dd>
+                        </div>
+                        <Show when={info().dist != null}>
+                          <div class="map-area-span">
+                            <dt>From bot</dt>
+                            <dd>
+                              {info().dist!.toFixed(1)}b (Δ {info().dx >= 0 ? `+${info().dx}` : info().dx},{' '}
+                              {info().dy >= 0 ? `+${info().dy}` : info().dy},{' '}
+                              {info().dz >= 0 ? `+${info().dz}` : info().dz})
+                            </dd>
+                          </div>
+                        </Show>
+                      </dl>
+                      <div class="map-area-modes">
+                        <button type="button" class="map-area-mode" onClick={copySpawnCoords}>
+                          {copiedAnchor() ? 'Copied!' : 'Copy Coords'}
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </Show>
+                <label class="map-slider-row">
+                  <span>Opacity</span>
+                  <input
+                    type="range"
+                    class="map-slider"
+                    min="0"
+                    max="100"
+                    step="5"
+                    value={Math.round(spawnOpacity() * 100)}
+                    onInput={(e) => updateSpawnOpacity(Number(e.currentTarget.value) / 100)}
+                  />
+                  <span class="map-slider-val">{Math.round(spawnOpacity() * 100)}%</span>
+                </label>
+                <div class="map-structure-filters">
+                  <span class={showSpawnArea() ? 'map-structure-chip on' : 'map-structure-chip'} style={{ cursor: 'default' }}>
+                    <span class="map-structure-swatch" style={{ background: '#66bb6a' }} />
+                    {SPAWN_MIN_RADIUS}b spawn start
+                  </span>
+                  <span class={showSpawnArea() ? 'map-structure-chip on' : 'map-structure-chip'} style={{ cursor: 'default' }}>
+                    <span class="map-structure-swatch" style={{ background: '#ef5350' }} />
+                    {despawnRadiusForSim(state()?.chunkRadius)}b instant despawn
+                    {state()?.chunkRadius != null ? ` (Sim ${state()!.chunkRadius})` : ''}
+                  </span>
+                </div>
               </div>
             </Show>
             <Show when={mode() === '2d' && selectOn()}>

@@ -17,6 +17,12 @@ export interface HoverInfo3D {
   face?: number
 }
 
+export interface SpawnAnchor {
+  x: number
+  y: number
+  z: number
+}
+
 const EYE_HEIGHT = 1.62
 const BODY_HEIGHT = 1.8
 const BODY_WIDTH = 0.6
@@ -24,6 +30,53 @@ const BODY_DEPTH = 0.6
 const ATLAS_TILES = 16
 const TILE_PX = 16
 const ATLAS_W = ATLAS_TILES * TILE_PX
+
+export const SPAWN_MIN_RADIUS = 24
+
+export function despawnRadiusForSim (chunkRadius: number | null | undefined): number {
+  return chunkRadius != null && chunkRadius >= 6 ? 128 : 44
+}
+
+function createSphereCageGeometry (
+  latAnglesDeg: number[] = [-60, -30, 0, 30, 60],
+  meridians = 6,
+  segs = 48
+): THREE.BufferGeometry {
+  const verts: number[] = []
+  for (const deg of latAnglesDeg) {
+    const phi = (deg * Math.PI) / 180
+    const r = Math.cos(phi)
+    const y = Math.sin(phi)
+    for (let i = 0; i < segs; i++) {
+      const a0 = (i / segs) * Math.PI * 2
+      const a1 = ((i + 1) / segs) * Math.PI * 2
+      verts.push(
+        Math.cos(a0) * r, y, Math.sin(a0) * r,
+        Math.cos(a1) * r, y, Math.sin(a1) * r
+      )
+    }
+  }
+  for (let m = 0; m < meridians; m++) {
+    const theta = (m / meridians) * Math.PI
+    const cosT = Math.cos(theta)
+    const sinT = Math.sin(theta)
+    for (let i = 0; i < segs; i++) {
+      const a0 = (i / segs) * Math.PI * 2
+      const a1 = ((i + 1) / segs) * Math.PI * 2
+      const c0 = Math.cos(a0)
+      const s0 = Math.sin(a0)
+      const c1 = Math.cos(a1)
+      const s1 = Math.sin(a1)
+      verts.push(
+        c0 * cosT, s0, c0 * sinT,
+        c1 * cosT, s1, c1 * sinT
+      )
+    }
+  }
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3))
+  return geo
+}
 
 const LAYER_EMPTY = 0
 const LAYER_GLASS = 2
@@ -213,8 +266,24 @@ function raycastVoxel (
   return null
 }
 
+function cubeEntitySize (ent: WorldEntity): number {
+  const mult = ent.scale != null && ent.scale > 0 ? ent.scale : 1
+  let raw = 1.04
+  if (ent.bbWidth != null && ent.bbWidth > 0) {
+    raw = ent.bbWidth * mult
+  } else if (ent.variant != null && ent.variant > 0) {
+    raw = ent.variant * 0.52 * mult
+  } else if (ent.scale != null && ent.scale > 0) {
+    raw = 1.04 * ent.scale
+  }
+  return Math.max(0.3, Math.min(8, raw))
+}
+
 function entityPalette (ent: WorldEntity): number {
   const t = ent.type.replace(/^minecraft:/, '').toLowerCase()
+  if (t.includes('magma_cube') || t.includes('magma')) return 0xff6d00
+  if (t.includes('slime')) return 0x7cb342
+  if (t.includes('ghast')) return 0xeceff1
   if (t.includes('guardian')) return 0x4db6ac
   if (t.includes('drowned')) return 0x4dd0e1
   if (t.includes('zombie')) return 0x66bb6a
@@ -236,6 +305,8 @@ export class WorldMap3D {
   private renderer: THREE.WebGLRenderer
   private scene = new THREE.Scene()
   private camera: THREE.PerspectiveCamera
+  private orthoCamera: THREE.OrthographicCamera
+  private orthoMode = false
   private atlas: THREE.DataTexture
   private worker: Worker
   private opaqueMesh: THREE.Mesh | null = null
@@ -244,10 +315,24 @@ export class WorldMap3D {
   private markers = new THREE.Group()
   private entityGroup = new THREE.Group()
   private pathGroup = new THREE.Group()
+  private spawnAreaGroup = new THREE.Group()
+  private spawnInnerSphere: THREE.Group
+  private spawnOuterSphere: THREE.Group
   private hitMeshes: THREE.Object3D[] = []
   private labelCache = new Map<string, { tex: THREE.CanvasTexture; mat: THREE.SpriteMaterial; sx: number; sy: number }>()
   private unitBox = new THREE.BoxGeometry(1, 1, 1)
   private sphereGeo = new THREE.SphereGeometry(0.14, 10, 10)
+  private unitSphereGeo = new THREE.SphereGeometry(1, 32, 20)
+  private unitCageGeo = createSphereCageGeometry()
+  private spawnMaterials: THREE.Material[] = []
+  private spawnShellMats: THREE.MeshBasicMaterial[] = []
+  private spawnCageMats: THREE.LineBasicMaterial[] = []
+  private spawnAreaOpacity = 0.3
+  private spawnAnchor: SpawnAnchor | null = null
+  private spawnPinGroup = new THREE.Group()
+  private spawnPinLabel: THREE.Sprite | null = null
+  private spawnPinLabelText = ''
+  private spawnPinGeos: THREE.BufferGeometry[] = []
   private matCache = new Map<string, THREE.Material>()
   private hoverOutline: THREE.LineSegments
   private gazeOutline: THREE.LineSegments
@@ -262,6 +347,7 @@ export class WorldMap3D {
   private showGlass = true
   private showWater = true
   private showEntities = true
+  private showSpawnArea = false
   private entityFilters: EntityFilters = { hostile: true, aquatic: true, passive: true, item: true, other: true }
   private tracerFilters: TracerFilters = { player: false, hostile: false, aquatic: false, passive: false, item: false, other: false }
   private povMode = false
@@ -306,7 +392,8 @@ export class WorldMap3D {
       powerPreference: 'high-performance'
     })
     this.renderer.setClearColor(new THREE.Color(cssColor('--md-sys-color-surface-container-low', '#181d19')))
-    this.camera = new THREE.PerspectiveCamera(55, 1, 0.1, 700)
+    this.camera = new THREE.PerspectiveCamera(55, 1, 0.1, 900)
+    this.orthoCamera = new THREE.OrthographicCamera(-15, 15, 15, -15, 0.1, 1400)
     this.atlas = createProceduralAtlas()
 
     this.worker = new Worker(new URL('./map3d-worker.ts', import.meta.url), { type: 'module' })
@@ -322,7 +409,82 @@ export class WorldMap3D {
     this.scene.add(this.entityGroup)
     this.scene.add(this.pathGroup)
 
+    const buildSpawnSphere = (
+      shellColor: number,
+      shellOpacity: number,
+      cageColor: number,
+      cageOpacity: number,
+      radius: number
+    ) => {
+      const shellMat = new THREE.MeshBasicMaterial({
+        color: shellColor,
+        transparent: true,
+        opacity: shellOpacity,
+        depthWrite: false,
+        side: THREE.DoubleSide
+      })
+      const cageMat = new THREE.LineBasicMaterial({
+        color: cageColor,
+        transparent: true,
+        opacity: cageOpacity,
+        depthWrite: false
+      })
+      this.spawnMaterials.push(shellMat, cageMat)
+      this.spawnShellMats.push(shellMat)
+      this.spawnCageMats.push(cageMat)
+      const shell = new THREE.Mesh(this.unitSphereGeo, shellMat)
+      shell.renderOrder = 3
+      const cage = new THREE.LineSegments(this.unitCageGeo, cageMat)
+      cage.renderOrder = 3
+      const group = new THREE.Group()
+      group.add(shell, cage)
+      group.scale.setScalar(radius)
+      return group
+    }
+
+    this.spawnInnerSphere = buildSpawnSphere(0x4caf50, 0.08, 0x66bb6a, 0.48, SPAWN_MIN_RADIUS)
+    this.spawnOuterSphere = buildSpawnSphere(0xef5350, 0.07, 0xef5350, 0.48, 44)
+    this.applySpawnAreaOpacity()
+    this.spawnAreaGroup.add(this.spawnInnerSphere, this.spawnOuterSphere)
+    this.spawnAreaGroup.visible = false
+    this.scene.add(this.spawnAreaGroup)
+
     const edges = new THREE.EdgesGeometry(this.unitBox)
+
+    const pinStandMat = new THREE.LineBasicMaterial({ color: 0xffd54f, transparent: true, opacity: 0.95, depthTest: false })
+    const pinFloorMat = new THREE.LineBasicMaterial({ color: 0x80deea, transparent: true, opacity: 0.65, depthTest: false })
+    const pinCoreMat = new THREE.MeshBasicMaterial({ color: 0xffd54f, transparent: true, opacity: 0.85, depthTest: false })
+    const pinAxisMat = new THREE.LineBasicMaterial({ color: 0xffd54f, transparent: true, opacity: 0.65, depthTest: false })
+    const pinAxisGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(-1.8, 0.5, 0), new THREE.Vector3(1.8, 0.5, 0),
+      new THREE.Vector3(0, -1.3, 0), new THREE.Vector3(0, 2.3, 0),
+      new THREE.Vector3(0, 0.5, -1.8), new THREE.Vector3(0, 0.5, 1.8)
+    ])
+    this.spawnPinGeos.push(pinAxisGeo)
+    this.spawnMaterials.push(pinStandMat, pinFloorMat, pinCoreMat, pinAxisMat)
+
+    const pinStand = new THREE.LineSegments(edges, pinStandMat)
+    pinStand.position.set(0, 0.5, 0)
+    pinStand.scale.setScalar(1.04)
+    pinStand.renderOrder = 4
+
+    const pinFloor = new THREE.LineSegments(edges, pinFloorMat)
+    pinFloor.position.set(0, -0.5, 0)
+    pinFloor.scale.setScalar(1.02)
+    pinFloor.renderOrder = 4
+
+    const pinCore = new THREE.Mesh(this.unitBox, pinCoreMat)
+    pinCore.position.set(0, 0.5, 0)
+    pinCore.scale.setScalar(0.34)
+    pinCore.renderOrder = 4
+
+    const pinAxes = new THREE.LineSegments(pinAxisGeo, pinAxisMat)
+    pinAxes.renderOrder = 4
+
+    this.spawnPinGroup.add(pinStand, pinFloor, pinCore, pinAxes)
+    this.spawnPinGroup.visible = false
+    this.spawnAreaGroup.add(this.spawnPinGroup)
+
     this.hoverOutline = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0xffffff, depthTest: true }))
     this.hoverOutline.visible = false
     this.scene.add(this.hoverOutline)
@@ -387,6 +549,14 @@ export class WorldMap3D {
     this.tracerMat.dispose()
     this.unitBox.dispose()
     this.sphereGeo.dispose()
+    this.unitSphereGeo.dispose()
+    this.unitCageGeo.dispose()
+    for (const geo of this.spawnPinGeos) geo.dispose()
+    this.spawnPinGeos.length = 0
+    for (const mat of this.spawnMaterials) mat.dispose()
+    this.spawnMaterials.length = 0
+    this.spawnShellMats.length = 0
+    this.spawnCageMats.length = 0
     this.atlas.dispose()
     this.renderer.dispose()
   }
@@ -401,6 +571,7 @@ export class WorldMap3D {
       this.renderer.setSize(width, height, false)
       this.camera.aspect = width / height
       this.camera.updateProjectionMatrix()
+      this.updateOrthoFrustum()
     }
     this.dirty = true
   }
@@ -428,6 +599,7 @@ export class WorldMap3D {
     this.povMode = false
     this.markerSig = ''
     this.syncTarget()
+    if (this.orthoMode) this.updateOrthoFrustum()
     this.dirty = true
   }
 
@@ -466,6 +638,73 @@ export class WorldMap3D {
     this.dirty = true
   }
 
+  setShowSpawnArea (enabled: boolean) {
+    if (this.showSpawnArea === enabled) return
+    this.showSpawnArea = enabled
+    this.dirty = true
+  }
+
+  setSpawnAreaOpacity (value: number) {
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0.3))
+    if (this.spawnAreaOpacity === clamped) return
+    this.spawnAreaOpacity = clamped
+    this.applySpawnAreaOpacity()
+    this.dirty = true
+  }
+
+  setSpawnAnchor (anchor: SpawnAnchor | null) {
+    const next = anchor
+      ? { x: Math.round(anchor.x), y: Math.round(anchor.y), z: Math.round(anchor.z) }
+      : null
+    if (
+      this.spawnAnchor?.x === next?.x &&
+      this.spawnAnchor?.y === next?.y &&
+      this.spawnAnchor?.z === next?.z
+    ) return
+    this.spawnAnchor = next
+    this.dirty = true
+  }
+
+  focusPoint (x: number, y: number, z: number) {
+    const self = this.live()?.self
+    this.povMode = false
+    if (self) {
+      this.panOffset.set(x - self.x, y - self.y, z - self.z)
+    } else {
+      this.target.set(x, y, z)
+    }
+    this.syncTarget()
+    this.dirty = true
+  }
+
+  inspectBlock (x: number, y: number, z: number): string | null {
+    if (!this.cube) return null
+    const lx = Math.floor(x) - this.cube.ox
+    const ly = Math.floor(y) - this.cube.oy
+    const lz = Math.floor(z) - this.cube.oz
+    if (lx < 0 || ly < 0 || lz < 0 || lx >= this.cube.size || ly >= this.cube.size || lz >= this.cube.size) {
+      return null
+    }
+    const idx = cellIndex(this.cube.size, lx, ly, lz)
+    if ((this.cube.meta[idx] & 0x07) === LAYER_EMPTY) return 'air'
+    const nId = this.cube.nameIdx[idx]
+    return nId > 0 ? (this.cube.names[nId - 1] || 'block') : 'block'
+  }
+
+  private applySpawnAreaOpacity () {
+    const v = this.spawnAreaOpacity
+    const shellOp = v * 0.4
+    const cageOp = v === 0 ? 0 : Math.min(1, 0.15 + v * 0.85)
+    for (const mat of this.spawnShellMats) {
+      mat.opacity = shellOp
+      mat.visible = v > 0
+    }
+    for (const mat of this.spawnCageMats) {
+      mat.opacity = cageOp
+      mat.visible = v > 0
+    }
+  }
+
   setEntityFilters (filters: EntityFilters) {
     this.entityFilters = { ...filters }
     this.markerSig = ''
@@ -482,6 +721,14 @@ export class WorldMap3D {
     if (this.povMode === enabled) return
     this.povMode = enabled
     this.markerSig = ''
+    this.dirty = true
+  }
+
+  setOrthoMode (enabled: boolean) {
+    if (this.orthoMode === enabled) return
+    this.orthoMode = enabled
+    if (enabled) this.updateOrthoFrustum()
+    else this.pitch = Math.min(1.42, Math.max(-0.55, this.pitch))
     this.dirty = true
   }
 
@@ -521,8 +768,24 @@ export class WorldMap3D {
     return mat
   }
 
+  private activeCamera (): THREE.Camera {
+    return this.orthoMode && !this.povMode ? this.orthoCamera : this.camera
+  }
+
+  private updateOrthoFrustum () {
+    const aspect = this.camera.aspect || 1
+    const halfH = this.distance * Math.tan((55 * Math.PI) / 360)
+    const halfW = halfH * aspect
+    this.orthoCamera.left = -halfW
+    this.orthoCamera.right = halfW
+    this.orthoCamera.top = halfH
+    this.orthoCamera.bottom = -halfH
+    this.orthoCamera.updateProjectionMatrix()
+  }
+
   private setDistance (next: number) {
-    this.distance = Math.min(220, Math.max(4, next))
+    this.distance = Math.min(300, Math.max(4, next))
+    if (this.orthoMode) this.updateOrthoFrustum()
     this.dirty = true
   }
 
@@ -545,12 +808,24 @@ export class WorldMap3D {
     const sinP = Math.sin(this.pitch)
     const cosY = Math.cos(this.yaw)
     const sinY = Math.sin(this.yaw)
+    const dirX = cosP * sinY
+    const dirY = sinP
+    const dirZ = cosP * cosY
     this.camera.position.set(
-      this.target.x + this.distance * cosP * sinY,
-      this.target.y + this.distance * sinP,
-      this.target.z + this.distance * cosP * cosY
+      this.target.x + this.distance * dirX,
+      this.target.y + this.distance * dirY,
+      this.target.z + this.distance * dirZ
     )
     this.camera.lookAt(this.target)
+    if (this.orthoMode) {
+      this.orthoCamera.position.set(
+        this.target.x + 450 * dirX,
+        this.target.y + 450 * dirY,
+        this.target.z + 450 * dirZ
+      )
+      this.orthoCamera.lookAt(this.target)
+      this.updateOrthoFrustum()
+    }
   }
 
   private onContextMenu = (event: MouseEvent) => {
@@ -606,7 +881,9 @@ export class WorldMap3D {
         this.panByPixels(dx, dy)
       } else if (!this.povMode) {
         this.yaw -= dx * 0.008
-        this.pitch = Math.min(1.42, Math.max(-0.55, this.pitch + dy * 0.008))
+        const minPitch = this.orthoMode ? -1.48 : -0.55
+        const maxPitch = this.orthoMode ? 1.55 : 1.42
+        this.pitch = Math.min(maxPitch, Math.max(minPitch, this.pitch + dy * 0.008))
       }
       this.dirty = true
       return
@@ -670,7 +947,7 @@ export class WorldMap3D {
       ((clientX - rect.left) / rect.width) * 2 - 1,
       -((clientY - rect.top) / rect.height) * 2 + 1
     )
-    this.raycaster.setFromCamera(ndc, this.camera)
+    this.raycaster.setFromCamera(ndc, this.activeCamera())
     const targets: THREE.Object3D[] = []
     if (this.showEntities && this.hitMeshes.length) targets.push(...this.hitMeshes)
     if (this.opaqueMesh) targets.push(this.opaqueMesh)
@@ -729,9 +1006,10 @@ export class WorldMap3D {
     if (this.dirty) {
       this.updateMarkers(state)
       this.updateGaze(state?.self || null)
+      this.updateSpawnArea(state)
       this.dirty = false
     }
-    this.renderer.render(this.scene, this.camera)
+    this.renderer.render(this.scene, this.activeCamera())
   }
 
   private disposeMesh (mesh: THREE.Mesh | null) {
@@ -922,13 +1200,13 @@ export class WorldMap3D {
     this.hitMeshes.length = 0
   }
 
-  private addLabelSprite (parent: THREE.Object3D, text: string, y: number, color = '#ffffff') {
+  private addLabelSprite (parent: THREE.Object3D, text: string, y: number, color = '#ffffff'): THREE.Sprite | null {
     const key = `${color}:${text}`
     let entry = this.labelCache.get(key)
     if (!entry) {
       const canvas = document.createElement('canvas')
       const ctx = canvas.getContext('2d')
-      if (!ctx) return
+      if (!ctx) return null
       ctx.font = 'bold 24px Roboto, system-ui, sans-serif'
       const padX = 14
       const width = Math.min(360, Math.max(64, Math.ceil(ctx.measureText(text).width) + padX * 2))
@@ -966,6 +1244,7 @@ export class WorldMap3D {
     sprite.scale.set(entry.sx, entry.sy, 1)
     sprite.renderOrder = 5
     parent.add(sprite)
+    return sprite
   }
 
   private buildPlayerModel (pose: Player | Pose, color: string, scale: number, label?: string) {
@@ -1031,12 +1310,57 @@ export class WorldMap3D {
 
     let hit: THREE.Mesh
     let labelY = 2.1
+    const t = ent.type.replace(/^minecraft:/, '').toLowerCase()
 
     if (ent.category === 'item') {
       group.rotation.y = ((Date.now() * 0.002) + ent.x) % (Math.PI * 2)
       hit = addPart(0.3, 0.3, 0.3, 0, 0.22, 0, bodyMat)
       labelY = 0.75
-    } else if (ent.type.includes('guardian')) {
+    } else if (t.includes('magma_cube') || t.includes('magma')) {
+      const s = cubeEntitySize(ent)
+      group.rotation.y = -((ent.yaw || 0) * Math.PI) / 180
+      hit = addPart(s, s, s, 0, s * 0.5, 0, this.lambertMat(0x3a1815))
+      const glowMat = this.basicMat(0xff6d00)
+      addPart(s * 1.03, s * 0.08, s * 1.03, 0, s * 0.27, 0, glowMat)
+      addPart(s * 1.03, s * 0.08, s * 1.03, 0, s * 0.65, 0, glowMat)
+      const eyeOuterMat = this.basicMat(0xffd600)
+      const eyeInnerMat = this.basicMat(0xff3d00)
+      addPart(s * 0.22, s * 0.145, s * 0.04, -s * 0.22, s * 0.58, s * 0.505, eyeOuterMat)
+      addPart(s * 0.22, s * 0.145, s * 0.04, s * 0.22, s * 0.58, s * 0.505, eyeOuterMat)
+      addPart(s * 0.09, s * 0.09, s * 0.05, -s * 0.22, s * 0.58, s * 0.512, eyeInnerMat)
+      addPart(s * 0.09, s * 0.09, s * 0.05, s * 0.22, s * 0.58, s * 0.512, eyeInnerMat)
+      labelY = s + 0.38
+    } else if (t.includes('slime')) {
+      const s = cubeEntitySize(ent)
+      group.rotation.y = -((ent.yaw || 0) * Math.PI) / 180
+      hit = addPart(s, s, s, 0, s * 0.5, 0, this.basicMat(0x8bc34a, 0.55))
+      addPart(s * 0.72, s * 0.72, s * 0.72, 0, s * 0.5, 0, this.lambertMat(0x558b2f))
+      const faceMat = this.basicMat(0x213615)
+      addPart(s * 0.16, s * 0.16, s * 0.04, -s * 0.2, s * 0.6, s * 0.37, faceMat)
+      addPart(s * 0.16, s * 0.16, s * 0.04, s * 0.2, s * 0.6, s * 0.37, faceMat)
+      addPart(s * 0.1, s * 0.1, s * 0.04, s * 0.1, s * 0.34, s * 0.37, faceMat)
+      labelY = s + 0.38
+    } else if (t.includes('ghast')) {
+      group.rotation.y = -((ent.yaw || 0) * Math.PI) / 180
+      hit = addPart(4.0, 4.0, 4.0, 0, 2.0, 0, this.lambertMat(0xf0f0f0))
+      const faceMat = this.basicMat(0x2a2a2e)
+      const tearMat = this.basicMat(0x9aa4ad)
+      addPart(0.75, 0.28, 0.06, -0.95, 2.35, 2.02, faceMat)
+      addPart(0.75, 0.28, 0.06, 0.95, 2.35, 2.02, faceMat)
+      addPart(0.24, 0.72, 0.05, -0.95, 1.85, 2.015, tearMat)
+      addPart(0.24, 0.72, 0.05, 0.95, 1.85, 2.015, tearMat)
+      addPart(0.85, 0.45, 0.06, 0, 1.25, 2.02, faceMat)
+      const tentacleMat = this.lambertMat(0xd2d6da)
+      const offsets = [-1.25, 0, 1.25]
+      const lengths = [1.5, 1.9, 1.4, 2.0, 1.6, 1.8, 1.4, 2.1, 1.5]
+      for (let iz = 0; iz < 3; iz++) {
+        for (let ix = 0; ix < 3; ix++) {
+          const len = lengths[iz * 3 + ix]
+          addPart(0.36, len, 0.36, offsets[ix], -len / 2, offsets[iz], tentacleMat)
+        }
+      }
+      labelY = 4.55
+    } else if (t.includes('guardian')) {
       group.rotation.y = -((ent.yaw || 0) * Math.PI) / 180
       hit = addPart(0.85, 0.85, 0.85, 0, 0.55, 0, bodyMat)
       addPart(0.28, 0.28, 0.45, 0, 0.55, -0.55, accentMat)
@@ -1047,7 +1371,7 @@ export class WorldMap3D {
       hit = addPart(0.35, 0.35, 0.65, 0, 0.3, 0, bodyMat)
       addPart(0.1, 0.28, 0.25, 0, 0.3, -0.4, accentMat)
       labelY = 0.85
-    } else if (ent.type.includes('spider')) {
+    } else if (t.includes('spider')) {
       group.rotation.y = -((ent.yaw || 0) * Math.PI) / 180
       hit = addPart(0.9, 0.42, 1.0, 0, 0.35, 0, bodyMat)
       addPart(1.3, 0.14, 0.14, 0, 0.22, 0.2, accentMat)
@@ -1067,6 +1391,33 @@ export class WorldMap3D {
       this.addLabelSprite(group, ent.nametag || ent.name, labelY, '#e4eae3')
     }
     return group
+  }
+
+  private updateSpawnArea (state: DashState | null) {
+    if (!this.showSpawnArea) {
+      this.spawnAreaGroup.visible = false
+      return
+    }
+    if (this.spawnAnchor) {
+      const { x, y, z } = this.spawnAnchor
+      this.spawnAreaGroup.visible = true
+      this.spawnAreaGroup.position.set(x + 0.5, y, z + 0.5)
+      this.spawnPinGroup.visible = true
+      const text = `AFK ${x}, ${y}, ${z}`
+      if (text !== this.spawnPinLabelText) {
+        if (this.spawnPinLabel) this.spawnPinGroup.remove(this.spawnPinLabel)
+        this.spawnPinLabel = this.addLabelSprite(this.spawnPinGroup, text, 2.15, '#ffd54f')
+        this.spawnPinLabelText = text
+      }
+    } else if (state?.self) {
+      this.spawnAreaGroup.visible = true
+      this.spawnAreaGroup.position.set(state.self.x, state.self.y - EYE_HEIGHT, state.self.z)
+      this.spawnPinGroup.visible = false
+    } else {
+      this.spawnAreaGroup.visible = false
+      return
+    }
+    this.spawnOuterSphere.scale.setScalar(despawnRadiusForSim(state?.chunkRadius))
   }
 
   private updateGaze (self: Pose | null) {
@@ -1113,7 +1464,7 @@ export class WorldMap3D {
     const entitiesSig = (this.showEntities || anyEntTracer)
       ? (state?.entities || [])
           .filter((e) => (this.showEntities && this.entityFilters[e.category]) || this.tracerFilters[e.category])
-          .map((e) => `${e.id}:${e.x.toFixed(1)},${e.y.toFixed(1)},${e.z.toFixed(1)}`)
+          .map((e) => `${e.id}:${e.x.toFixed(1)},${e.y.toFixed(1)},${e.z.toFixed(1)},${e.bbWidth ?? ''}:${e.variant ?? ''}:${e.scale ?? ''}`)
           .join('|')
       : 'off'
     const selfSig = state?.self
@@ -1206,7 +1557,15 @@ export class WorldMap3D {
       if (anyEntTracer) {
         for (const ent of state.entities || []) {
           if (!this.tracerFilters[ent.category]) continue
-          pushSeg(ent.x, ent.y + (ent.category === 'item' ? 0.25 : 0.7), ent.z, entityPalette(ent))
+          const entType = ent.type.toLowerCase()
+          const yOff = entType.includes('ghast')
+            ? 2.0
+            : (entType.includes('magma') || entType.includes('slime'))
+                ? cubeEntitySize(ent) * 0.5
+                : ent.category === 'item'
+                  ? 0.25
+                  : 0.7
+          pushSeg(ent.x, ent.y + yOff, ent.z, entityPalette(ent))
         }
       }
       if (tPos.length > 0) {
