@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import ChatRow from '../components/ChatRow'
 import NavIcon, { type IconName } from '../components/NavIcon'
 import { chatTail } from '../chat-feed'
@@ -23,9 +23,10 @@ import {
   type TracerFilters,
   WorldMap3D
 } from '../map3d'
+import { entityPalette } from '../map3d-entities'
 import { pixelChat } from '../prefs'
 import { postJson, state } from '../store'
-import type { EntityCategory } from '../types'
+import type { EntityCategory, WorldEntity } from '../types'
 
 const SIM_KEY = 'newbonk-map-sim'
 const CHAT_KEY = 'newbonk-map-chat'
@@ -48,6 +49,22 @@ const SPAWN_AREA_KEY = 'newbonk-map-3d-spawn-area'
 const SPAWN_OPACITY_KEY = 'newbonk-map-3d-spawn-opacity'
 const SPAWN_ANCHOR_KEY = 'newbonk-map-3d-spawn-anchor'
 const ORTHO_KEY = 'newbonk-map-3d-ortho'
+const ENTITY_COUNTER_KEY = 'newbonk-map-entity-counter'
+const ENTITY_RANGE_KEY = 'newbonk-map-entity-range'
+
+type CounterRange = 0 | 24 | 44 | 64
+const COUNTER_RANGES: Array<{ value: CounterRange; label: string }> = [
+  { value: 0, label: 'All' },
+  { value: 24, label: '≤24b' },
+  { value: 44, label: '≤44b' },
+  { value: 64, label: '≤64b' }
+]
+
+function loadCounterRange (): CounterRange {
+  const raw = Number(sessionStorage.getItem(ENTITY_RANGE_KEY))
+  if (raw === 24 || raw === 44 || raw === 64) return raw
+  return 0
+}
 
 type ClickAction = 'inspect' | 'aim' | 'goto' | 'mine' | 'bed'
 
@@ -202,6 +219,8 @@ export default function MapScreen (props: { active: boolean }) {
   const [orthoMode, setOrthoMode] = createSignal(sessionStorage.getItem(ORTHO_KEY) === '1')
   const [sectionSize, setSectionSize] = createSignal<SectionSize>(loadSectionSize())
   const [show3dPanel, setShow3dPanel] = createSignal(sessionStorage.getItem(PANEL3D_KEY) === '1')
+  const [showEntityCounter, setShowEntityCounter] = createSignal(sessionStorage.getItem(ENTITY_COUNTER_KEY) === '1')
+  const [counterRange, setCounterRange] = createSignal<CounterRange>(loadCounterRange())
   const [showHands, setShowHands] = createSignal(sessionStorage.getItem(HANDS_KEY) === '1')
   const [clickAction, setClickAction] = createSignal<ClickAction>('inspect')
   const [handStatus, setHandStatus] = createSignal('')
@@ -550,6 +569,85 @@ export default function MapScreen (props: { active: boolean }) {
     sessionStorage.setItem(ENTITY_FILTERS_KEY, JSON.stringify(next))
   }
 
+  function pickCounterRange (next: CounterRange) {
+    setCounterRange(next)
+    sessionStorage.setItem(ENTITY_RANGE_KEY, String(next))
+  }
+
+  const entityStats = createMemo(() => {
+    const list = state()?.entities || []
+    const maxDist = counterRange()
+    const anchor = showSpawnArea() ? spawnAnchor() : null
+    const filters = entityFilters()
+
+    const byCategory: Record<EntityCategory, number> = {
+      hostile: 0,
+      aquatic: 0,
+      passive: 0,
+      item: 0,
+      other: 0
+    }
+    const groups = new Map<string, {
+      type: string
+      name: string
+      category: EntityCategory
+      color: string
+      count: number
+      nearest: WorldEntity
+      nearestDist: number | null
+    }>()
+
+    let rangeTotal = 0
+    let visibleTotal = 0
+
+    for (const ent of list) {
+      const dist = anchor
+        ? Math.hypot(ent.x - (anchor.x + 0.5), ent.y - anchor.y, ent.z - (anchor.z + 0.5))
+        : ent.distance
+      if (maxDist > 0 && dist != null && dist > maxDist) continue
+      rangeTotal++
+      byCategory[ent.category] = (byCategory[ent.category] || 0) + 1
+      if (!filters[ent.category]) continue
+      visibleTotal++
+      const key = ent.type.toLowerCase()
+      const existing = groups.get(key)
+      if (existing) {
+        existing.count++
+        if (dist != null && (existing.nearestDist == null || dist < existing.nearestDist)) {
+          existing.nearest = ent
+          existing.nearestDist = dist
+        }
+      } else {
+        groups.set(key, {
+          type: ent.type,
+          name: ent.name,
+          category: ent.category,
+          color: '#' + entityPalette(ent).toString(16).padStart(6, '0'),
+          count: 1,
+          nearest: ent,
+          nearestDist: dist
+        })
+      }
+    }
+
+    const rows = [...groups.values()].sort((a, b) => (b.count - a.count) || a.name.localeCompare(b.name))
+    return {
+      totalAll: list.length,
+      rangeTotal,
+      visibleTotal,
+      byCategory,
+      rows,
+      anchored: anchor != null
+    }
+  })
+
+  function focusEntity (ent: WorldEntity) {
+    if (mode() === '3d') {
+      setPovMode(false)
+      map3d?.focusPoint(ent.x, ent.y + 0.8, ent.z)
+    }
+  }
+
   function toggleTracerFilter (key: TracerCategory) {
     const next = { ...tracerFilters(), [key]: !tracerFilters()[key] }
     setTracerFilters(next)
@@ -709,6 +807,16 @@ export default function MapScreen (props: { active: boolean }) {
               sessionStorage.setItem(HANDS_KEY, next ? '1' : '0')
             }}
           />
+          <ToolBtn
+            icon="entity-counter"
+            label={showEntityCounter() ? 'Hide entity counter' : 'Show entity counter'}
+            active={showEntityCounter()}
+            onClick={() => {
+              const next = !showEntityCounter()
+              setShowEntityCounter(next)
+              sessionStorage.setItem(ENTITY_COUNTER_KEY, next ? '1' : '0')
+            }}
+          />
           <Show when={mode() === '3d'}>
             <ToolBtn
               icon="pov"
@@ -827,7 +935,7 @@ export default function MapScreen (props: { active: boolean }) {
             </div>
           )}
         </Show>
-        <Show when={showHands() || (mode() === '3d' && (show3dPanel() || showSpawnArea())) || (mode() === '2d' && (selectOn() || showStructures()))}>
+        <Show when={showHands() || showEntityCounter() || (mode() === '3d' && (show3dPanel() || showSpawnArea())) || (mode() === '2d' && (selectOn() || showStructures()))}>
           <div class="map-left-panels" onPointerDown={(event) => event.stopPropagation()}>
             <Show when={showHands()}>
               <div class="map-controls">
@@ -956,6 +1064,76 @@ export default function MapScreen (props: { active: boolean }) {
                 <Show when={handError()}><p class="error">{handError()}</p></Show>
               </div>
             </Show>
+            <Show when={showEntityCounter()}>
+              <div class="map-entity-counter">
+                <div class="map-counter-head">
+                  <p class="map-area-label">
+                    Entity Counter{entityStats().anchored ? ' (AFK)' : ''}
+                  </p>
+                  <span class="map-counter-total">
+                    {entityStats().visibleTotal === entityStats().rangeTotal
+                      ? entityStats().rangeTotal
+                      : `${entityStats().visibleTotal} / ${entityStats().rangeTotal}`}
+                  </span>
+                </div>
+                <div class="map-area-modes">
+                  <For each={COUNTER_RANGES}>
+                    {(r) => (
+                      <button
+                        type="button"
+                        class={counterRange() === r.value ? 'map-area-mode on' : 'map-area-mode'}
+                        aria-pressed={counterRange() === r.value ? 'true' : 'false'}
+                        onClick={() => pickCounterRange(r.value)}
+                      >
+                        {r.label}
+                      </button>
+                    )}
+                  </For>
+                </div>
+                <div class="map-structure-filters">
+                  <For each={ENTITY_FILTER_DEFS}>
+                    {(filter) => (
+                      <button
+                        type="button"
+                        class={entityFilters()[filter.key] ? 'map-structure-chip on' : 'map-structure-chip'}
+                        aria-pressed={entityFilters()[filter.key] ? 'true' : 'false'}
+                        onClick={() => toggleEntityFilter(filter.key)}
+                      >
+                        <span class="map-structure-swatch" style={{ background: filter.color }} />
+                        {filter.label}
+                        <span class="map-chip-count">{entityStats().byCategory[filter.key]}</span>
+                      </button>
+                    )}
+                  </For>
+                </div>
+                <Show
+                  when={entityStats().rows.length > 0}
+                  fallback={<p class="map-area-hint">No matching entities in range.</p>}
+                >
+                  <ul class="map-counter-list">
+                    <For each={entityStats().rows}>
+                      {(row) => (
+                        <li>
+                          <button
+                            type="button"
+                            class="map-counter-row"
+                            title={mode() === '3d' ? `Focus nearest ${row.name}` : row.name}
+                            onClick={() => focusEntity(row.nearest)}
+                          >
+                            <span class="map-structure-swatch" style={{ background: row.color }} />
+                            <span class="map-counter-name">{row.name}</span>
+                            <Show when={row.nearestDist != null}>
+                              <span class="map-counter-dist">{Math.round(row.nearestDist!)}b</span>
+                            </Show>
+                            <span class="map-counter-qty">×{row.count}</span>
+                          </button>
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                </Show>
+              </div>
+            </Show>
             <Show when={mode() === '3d' && show3dPanel()}>
               <div class="map-structures">
                 <p class="map-area-label">3D Volume</p>
@@ -1004,6 +1182,7 @@ export default function MapScreen (props: { active: boolean }) {
                       >
                         <span class="map-structure-swatch" style={{ background: filter.color }} />
                         {filter.label}
+                        <span class="map-chip-count">{entityStats().byCategory[filter.key]}</span>
                       </button>
                     )}
                   </For>

@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { buildEntityMesh, entityPalette, entityTracerY } from './map3d-entities'
 import type { MeshData, SectionCubeLite, WorkerReply } from './map3d-worker'
 import { activeBot, token } from './store'
 import type { DashState, EntityCategory, Player, Pose, WorldEntity } from './types'
@@ -26,7 +27,6 @@ export interface SpawnAnchor {
 const EYE_HEIGHT = 1.62
 const BODY_HEIGHT = 1.8
 const BODY_WIDTH = 0.6
-const BODY_DEPTH = 0.6
 const ATLAS_TILES = 16
 const TILE_PX = 16
 const ATLAS_W = ATLAS_TILES * TILE_PX
@@ -264,41 +264,6 @@ function raycastVoxel (
     return { x: bx, y: by, z: bz, name }
   }
   return null
-}
-
-function cubeEntitySize (ent: WorldEntity): number {
-  const mult = ent.scale != null && ent.scale > 0 ? ent.scale : 1
-  let raw = 1.04
-  if (ent.bbWidth != null && ent.bbWidth > 0) {
-    raw = ent.bbWidth * mult
-  } else if (ent.variant != null && ent.variant > 0) {
-    raw = ent.variant * 0.52 * mult
-  } else if (ent.scale != null && ent.scale > 0) {
-    raw = 1.04 * ent.scale
-  }
-  return Math.max(0.3, Math.min(8, raw))
-}
-
-function entityPalette (ent: WorldEntity): number {
-  const t = ent.type.replace(/^minecraft:/, '').toLowerCase()
-  if (t.includes('magma_cube') || t.includes('magma')) return 0xff6d00
-  if (t.includes('slime')) return 0x7cb342
-  if (t.includes('ghast')) return 0xeceff1
-  if (t.includes('guardian')) return 0x4db6ac
-  if (t.includes('drowned')) return 0x4dd0e1
-  if (t.includes('zombie')) return 0x66bb6a
-  if (t.includes('skeleton') || t.includes('stray')) return 0xe0e0e0
-  if (t.includes('creeper')) return 0x43a047
-  if (t.includes('spider')) return 0x4e342e
-  if (t.includes('enderman')) return 0xab47bc
-  if (t.includes('witch')) return 0x8e24aa
-  if (t.includes('villager')) return 0xd4a373
-  if (t.includes('cod') || t.includes('salmon') || t.includes('squid') || t.includes('dolphin')) return 0x64b5f6
-  if (ent.category === 'item') return 0xffd54f
-  if (ent.category === 'hostile') return 0xef5350
-  if (ent.category === 'aquatic') return 0x4fc3f7
-  if (ent.category === 'passive') return 0xaed581
-  return 0xb0bec5
 }
 
 export class WorldMap3D {
@@ -1287,11 +1252,6 @@ export class WorldMap3D {
   }
 
   private buildEntityModel (ent: WorldEntity, showLabel: boolean) {
-    const group = new THREE.Group()
-    group.position.set(ent.x, ent.y, ent.z)
-    const color = entityPalette(ent)
-    const bodyMat = this.lambertMat(color)
-    const accentMat = this.lambertMat(new THREE.Color(color).multiplyScalar(0.72).getHex())
     const hoverInfo: HoverInfo3D = {
       x: Math.floor(ent.x),
       y: Math.floor(ent.y),
@@ -1300,90 +1260,11 @@ export class WorldMap3D {
       kind: 'entity'
     }
 
-    const addPart = (w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material) => {
-      const m = new THREE.Mesh(this.unitBox, mat)
-      m.scale.set(w, h, d)
-      m.position.set(x, y, z)
-      group.add(m)
-      return m
-    }
-
-    let hit: THREE.Mesh
-    let labelY = 2.1
-    const t = ent.type.replace(/^minecraft:/, '').toLowerCase()
-
-    if (ent.category === 'item') {
-      group.rotation.y = ((Date.now() * 0.002) + ent.x) % (Math.PI * 2)
-      hit = addPart(0.3, 0.3, 0.3, 0, 0.22, 0, bodyMat)
-      labelY = 0.75
-    } else if (t.includes('magma_cube') || t.includes('magma')) {
-      const s = cubeEntitySize(ent)
-      group.rotation.y = -((ent.yaw || 0) * Math.PI) / 180
-      hit = addPart(s, s, s, 0, s * 0.5, 0, this.lambertMat(0x3a1815))
-      const glowMat = this.basicMat(0xff6d00)
-      addPart(s * 1.03, s * 0.08, s * 1.03, 0, s * 0.27, 0, glowMat)
-      addPart(s * 1.03, s * 0.08, s * 1.03, 0, s * 0.65, 0, glowMat)
-      const eyeOuterMat = this.basicMat(0xffd600)
-      const eyeInnerMat = this.basicMat(0xff3d00)
-      addPart(s * 0.22, s * 0.145, s * 0.04, -s * 0.22, s * 0.58, s * 0.505, eyeOuterMat)
-      addPart(s * 0.22, s * 0.145, s * 0.04, s * 0.22, s * 0.58, s * 0.505, eyeOuterMat)
-      addPart(s * 0.09, s * 0.09, s * 0.05, -s * 0.22, s * 0.58, s * 0.512, eyeInnerMat)
-      addPart(s * 0.09, s * 0.09, s * 0.05, s * 0.22, s * 0.58, s * 0.512, eyeInnerMat)
-      labelY = s + 0.38
-    } else if (t.includes('slime')) {
-      const s = cubeEntitySize(ent)
-      group.rotation.y = -((ent.yaw || 0) * Math.PI) / 180
-      hit = addPart(s, s, s, 0, s * 0.5, 0, this.basicMat(0x8bc34a, 0.55))
-      addPart(s * 0.72, s * 0.72, s * 0.72, 0, s * 0.5, 0, this.lambertMat(0x558b2f))
-      const faceMat = this.basicMat(0x213615)
-      addPart(s * 0.16, s * 0.16, s * 0.04, -s * 0.2, s * 0.6, s * 0.37, faceMat)
-      addPart(s * 0.16, s * 0.16, s * 0.04, s * 0.2, s * 0.6, s * 0.37, faceMat)
-      addPart(s * 0.1, s * 0.1, s * 0.04, s * 0.1, s * 0.34, s * 0.37, faceMat)
-      labelY = s + 0.38
-    } else if (t.includes('ghast')) {
-      group.rotation.y = -((ent.yaw || 0) * Math.PI) / 180
-      hit = addPart(4.0, 4.0, 4.0, 0, 2.0, 0, this.lambertMat(0xf0f0f0))
-      const faceMat = this.basicMat(0x2a2a2e)
-      const tearMat = this.basicMat(0x9aa4ad)
-      addPart(0.75, 0.28, 0.06, -0.95, 2.35, 2.02, faceMat)
-      addPart(0.75, 0.28, 0.06, 0.95, 2.35, 2.02, faceMat)
-      addPart(0.24, 0.72, 0.05, -0.95, 1.85, 2.015, tearMat)
-      addPart(0.24, 0.72, 0.05, 0.95, 1.85, 2.015, tearMat)
-      addPart(0.85, 0.45, 0.06, 0, 1.25, 2.02, faceMat)
-      const tentacleMat = this.lambertMat(0xd2d6da)
-      const offsets = [-1.25, 0, 1.25]
-      const lengths = [1.5, 1.9, 1.4, 2.0, 1.6, 1.8, 1.4, 2.1, 1.5]
-      for (let iz = 0; iz < 3; iz++) {
-        for (let ix = 0; ix < 3; ix++) {
-          const len = lengths[iz * 3 + ix]
-          addPart(0.36, len, 0.36, offsets[ix], -len / 2, offsets[iz], tentacleMat)
-        }
-      }
-      labelY = 4.55
-    } else if (t.includes('guardian')) {
-      group.rotation.y = -((ent.yaw || 0) * Math.PI) / 180
-      hit = addPart(0.85, 0.85, 0.85, 0, 0.55, 0, bodyMat)
-      addPart(0.28, 0.28, 0.45, 0, 0.55, -0.55, accentMat)
-      addPart(0.32, 0.32, 0.08, 0, 0.55, 0.43, this.basicMat(0xff8a65))
-      labelY = 1.35
-    } else if (ent.category === 'aquatic') {
-      group.rotation.y = -((ent.yaw || 0) * Math.PI) / 180
-      hit = addPart(0.35, 0.35, 0.65, 0, 0.3, 0, bodyMat)
-      addPart(0.1, 0.28, 0.25, 0, 0.3, -0.4, accentMat)
-      labelY = 0.85
-    } else if (t.includes('spider')) {
-      group.rotation.y = -((ent.yaw || 0) * Math.PI) / 180
-      hit = addPart(0.9, 0.42, 1.0, 0, 0.35, 0, bodyMat)
-      addPart(1.3, 0.14, 0.14, 0, 0.22, 0.2, accentMat)
-      addPart(1.3, 0.14, 0.14, 0, 0.22, -0.2, accentMat)
-      labelY = 0.95
-    } else {
-      group.rotation.y = -((ent.yaw || 0) * Math.PI) / 180
-      hit = addPart(0.55, 1.3, BODY_DEPTH * 0.5, 0, 0.65, 0, bodyMat)
-      addPart(0.45, 0.45, 0.45, 0, 1.55, 0, accentMat)
-      addPart(0.28, 0.09, 0.04, 0, 1.58, 0.23, this.basicMat(0xffe082))
-      labelY = 2.15
-    }
+    const { group, hit, labelY } = buildEntityMesh(ent, {
+      unitBox: this.unitBox,
+      lambertMat: (c) => this.lambertMat(c),
+      basicMat: (c, o) => this.basicMat(c, o)
+    })
 
     hit.userData.entityHover = hoverInfo
     this.hitMeshes.push(hit)
@@ -1464,7 +1345,7 @@ export class WorldMap3D {
     const entitiesSig = (this.showEntities || anyEntTracer)
       ? (state?.entities || [])
           .filter((e) => (this.showEntities && this.entityFilters[e.category]) || this.tracerFilters[e.category])
-          .map((e) => `${e.id}:${e.x.toFixed(1)},${e.y.toFixed(1)},${e.z.toFixed(1)},${e.bbWidth ?? ''}:${e.variant ?? ''}:${e.scale ?? ''}`)
+          .map((e) => `${e.id}:${e.x.toFixed(1)},${e.y.toFixed(1)},${e.z.toFixed(1)},${Math.round((e.yaw || 0) / 15)},${e.bbWidth ?? ''}:${e.variant ?? ''}:${e.scale ?? ''}`)
           .join('|')
       : 'off'
     const selfSig = state?.self
@@ -1557,15 +1438,7 @@ export class WorldMap3D {
       if (anyEntTracer) {
         for (const ent of state.entities || []) {
           if (!this.tracerFilters[ent.category]) continue
-          const entType = ent.type.toLowerCase()
-          const yOff = entType.includes('ghast')
-            ? 2.0
-            : (entType.includes('magma') || entType.includes('slime'))
-                ? cubeEntitySize(ent) * 0.5
-                : ent.category === 'item'
-                  ? 0.25
-                  : 0.7
-          pushSeg(ent.x, ent.y + yOff, ent.z, entityPalette(ent))
+          pushSeg(ent.x, ent.y + entityTracerY(ent), ent.z, entityPalette(ent))
         }
       }
       if (tPos.length > 0) {

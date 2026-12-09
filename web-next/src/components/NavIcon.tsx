@@ -21,6 +21,7 @@ const ICONS = {
   'view-3d': 'view_in_ar',
   cull: 'flip_to_front',
   entities: 'pets',
+  'entity-counter': 'format_list_numbered',
   glass: 'grid_on',
   water: 'water_drop',
   pov: 'visibility',

@@ -556,7 +556,8 @@ md-list {
 .map-area,
 .map-structures,
 .map-controls,
-.map-spawn-panel {
+.map-spawn-panel,
+.map-entity-counter {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -571,6 +572,78 @@ md-list {
 }
 .map-spawn-panel {
   max-height: min(56%, 440px);
+}
+.map-entity-counter {
+  max-height: min(58%, 420px);
+}
+.map-counter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.map-counter-total {
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+.map-chip-count {
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+.map-counter-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  overflow: auto;
+  min-height: 0;
+}
+.map-counter-row {
+  appearance: none;
+  border: 0;
+  width: 100%;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-highest) 65%, transparent);
+  color: var(--md-sys-color-on-surface);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.map-counter-row:hover {
+  background: var(--md-sys-color-surface-container-highest);
+}
+.map-counter-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.map-counter-dist {
+  font-size: 11px;
+  color: var(--md-sys-color-on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
+.map-counter-qty {
+  min-width: 24px;
+  text-align: right;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-sys-color-primary);
 }
 .map-controls {
   max-height: min(56%, 400px);
