@@ -42,6 +42,50 @@ export interface WorldEntity {
   bbWidth?: number
   bbHeight?: number
   variant?: number
+  spawnedAt?: { x: number; y: number; z: number; t: number }
+}
+
+export interface ReplayStatus {
+  recording: boolean
+  sampleHz: number
+  retentionHours: number
+  segmentCount: number
+  entityCount: number
+  oldestT: number | null
+  newestT: number | null
+  dbBytes: number
+}
+
+export interface ReplayEntityMeta {
+  eid: number
+  id: string
+  type: string
+  name: string
+  category: EntityCategory
+  dim: string
+  spawnT: number
+  spawnX: number
+  spawnY: number
+  spawnZ: number
+  endT: number | null
+  endReason: string | null
+  scale?: number
+  bbWidth?: number
+  variant?: number
+  nametag?: string
+}
+
+export interface ReplayFrame {
+  t: number
+  /** [eid, x, y, z, yaw] */
+  e: Array<[number, number, number, number, number]>
+}
+
+export interface ReplayRangePayload {
+  from: number
+  to: number
+  entities: Record<string, ReplayEntityMeta>
+  frames: ReplayFrame[]
 }
 
 export interface ChatLine {
@@ -136,4 +180,5 @@ export interface DashState {
   control: { desired: string }
   logs: { text: string }[]
   glyphs?: GlyphPage[]
+  replay?: { recording: boolean }
 }

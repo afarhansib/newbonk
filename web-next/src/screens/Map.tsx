@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import { api } from '../api'
 import ChatRow from '../components/ChatRow'
 import NavIcon, { type IconName } from '../components/NavIcon'
 import { chatTail } from '../chat-feed'
@@ -16,6 +17,8 @@ import {
   despawnRadiusForSim,
   type EntityFilters,
   type HoverInfo3D,
+  type ReplayOverlay3D,
+  type ReplayTrail3D,
   type SectionSize,
   SPAWN_MIN_RADIUS,
   type SpawnAnchor,
@@ -25,8 +28,8 @@ import {
 } from '../map3d'
 import { entityPalette } from '../map3d-entities'
 import { pixelChat } from '../prefs'
-import { postJson, state } from '../store'
-import type { EntityCategory, WorldEntity } from '../types'
+import { postJson, state, token } from '../store'
+import type { EntityCategory, ReplayEntityMeta, ReplayRangePayload, ReplayStatus, WorldEntity } from '../types'
 
 const SIM_KEY = 'newbonk-map-sim'
 const CHAT_KEY = 'newbonk-map-chat'
@@ -51,6 +54,19 @@ const SPAWN_ANCHOR_KEY = 'newbonk-map-3d-spawn-anchor'
 const ORTHO_KEY = 'newbonk-map-3d-ortho'
 const ENTITY_COUNTER_KEY = 'newbonk-map-entity-counter'
 const ENTITY_RANGE_KEY = 'newbonk-map-entity-range'
+const REPLAY_PANEL_KEY = 'newbonk-map-3d-replay'
+
+function formatClock (ms: number): string {
+  const d = new Date(ms)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
+function formatBytes (bytes: number): string {
+  if (!bytes || bytes < 1024) return `${bytes || 0} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
 
 type CounterRange = 0 | 24 | 44 | 64
 const COUNTER_RANGES: Array<{ value: CounterRange; label: string }> = [
@@ -220,6 +236,17 @@ export default function MapScreen (props: { active: boolean }) {
   const [sectionSize, setSectionSize] = createSignal<SectionSize>(loadSectionSize())
   const [show3dPanel, setShow3dPanel] = createSignal(sessionStorage.getItem(PANEL3D_KEY) === '1')
   const [showEntityCounter, setShowEntityCounter] = createSignal(sessionStorage.getItem(ENTITY_COUNTER_KEY) === '1')
+  const [showReplayPanel, setShowReplayPanel] = createSignal(sessionStorage.getItem(REPLAY_PANEL_KEY) === '1')
+  const [replayStatus, setReplayStatus] = createSignal<ReplayStatus | null>(null)
+  const [replaySpawns, setReplaySpawns] = createSignal<ReplayEntityMeta[]>([])
+  const [replaySpawnFilter, setReplaySpawnFilter] = createSignal<'hostile' | ''>('hostile')
+  const [replayData, setReplayData] = createSignal<ReplayRangePayload | null>(null)
+  const [replayFrameIdx, setReplayFrameIdx] = createSignal(0)
+  const [replayPlaying, setReplayPlaying] = createSignal(false)
+  const [replaySpeed, setReplaySpeed] = createSignal<0.5 | 1 | 2 | 4>(1)
+  const [replayTrails, setReplayTrails] = createSignal(true)
+  const [replayBusy, setReplayBusy] = createSignal(false)
+  const [replayError, setReplayError] = createSignal('')
   const [counterRange, setCounterRange] = createSignal<CounterRange>(loadCounterRange())
   const [showHands, setShowHands] = createSignal(sessionStorage.getItem(HANDS_KEY) === '1')
   const [clickAction, setClickAction] = createSignal<ClickAction>('inspect')
@@ -470,6 +497,229 @@ export default function MapScreen (props: { active: boolean }) {
   createEffect(() => {
     map3d?.setSectionSize(sectionSize())
   })
+
+  createEffect(() => {
+    if (!showReplayPanel() || mode() !== '3d') return
+    void refreshReplayMeta()
+  })
+
+  createEffect(() => {
+    if (!replayPlaying()) return
+    const data = replayData()
+    if (!data || !data.frames.length) {
+      setReplayPlaying(false)
+      return
+    }
+    const stepMs = Math.max(40, Math.round(250 / replaySpeed()))
+    const id = window.setInterval(() => {
+      setReplayFrameIdx((idx) => {
+        if (idx + 1 >= data.frames.length) {
+          setReplayPlaying(false)
+          return idx
+        }
+        return idx + 1
+      })
+    }, stepMs)
+    onCleanup(() => clearInterval(id))
+  })
+
+  createEffect(() => {
+    const data = replayData()
+    if (!data || mode() !== '3d') {
+      map3d?.setReplayOverlay(null)
+      return
+    }
+    const idx = Math.max(0, Math.min(data.frames.length - 1, replayFrameIdx()))
+    const frame = data.frames[idx]
+    if (!frame) {
+      map3d?.setReplayOverlay(null)
+      return
+    }
+    const filters = entityFilters()
+    const self = state()?.self
+    const entities: WorldEntity[] = []
+    const activeEids = new Set<number>()
+    for (const [eid, x, y, z, yaw] of frame.e) {
+      const meta = data.entities[String(eid)]
+      if (!meta) continue
+      activeEids.add(eid)
+      entities.push({
+        id: `r:${eid}`,
+        type: meta.type,
+        name: meta.name,
+        category: meta.category,
+        x,
+        y,
+        z,
+        yaw,
+        pitch: 0,
+        distance: self ? Math.hypot(x - self.x, y - self.y, z - self.z) : null,
+        nametag: meta.nametag,
+        scale: meta.scale,
+        bbWidth: meta.bbWidth,
+        variant: meta.variant,
+        spawnedAt: { x: meta.spawnX, y: meta.spawnY, z: meta.spawnZ, t: meta.spawnT }
+      })
+    }
+
+    let trails: ReplayTrail3D[] | undefined
+    if (replayTrails()) {
+      const trailMap = new Map<number, Array<[number, number, number]>>()
+      for (const eid of activeEids) {
+        const meta = data.entities[String(eid)]
+        if (!meta || !filters[meta.category]) continue
+        trailMap.set(eid, [[meta.spawnX, meta.spawnY, meta.spawnZ]])
+      }
+      const startF = Math.max(0, idx - 240)
+      for (let fi = startF; fi <= idx; fi++) {
+        for (const [eid, x, y, z] of data.frames[fi].e) {
+          const pts = trailMap.get(eid)
+          if (!pts) continue
+          const prev = pts[pts.length - 1]
+          if (Math.hypot(x - prev[0], y - prev[1], z - prev[2]) >= 0.15) {
+            pts.push([x, y, z])
+          }
+        }
+      }
+      trails = []
+      for (const [eid, pts] of trailMap.entries()) {
+        const meta = data.entities[String(eid)]
+        if (!meta) continue
+        const color = entityPalette({
+          id: String(eid),
+          type: meta.type,
+          name: meta.name,
+          category: meta.category,
+          x: meta.spawnX,
+          y: meta.spawnY,
+          z: meta.spawnZ,
+          yaw: 0,
+          pitch: 0,
+          distance: null
+        })
+        trails.push({
+          color,
+          spawn: [meta.spawnX, meta.spawnY, meta.spawnZ],
+          points: pts
+        })
+      }
+    }
+
+    const overlay: ReplayOverlay3D = {
+      sig: `${data.from}:${data.to}:${idx}:${replayTrails() ? 1 : 0}:${JSON.stringify(filters)}`,
+      entities,
+      trails
+    }
+    map3d?.setReplayOverlay(overlay)
+  })
+
+  async function refreshReplayMeta () {
+    setReplayError('')
+    try {
+      const cat = replaySpawnFilter()
+      const [st, sp] = await Promise.all([
+        api<ReplayStatus>(token(), '/api/replay/status'),
+        api<{ spawns: ReplayEntityMeta[] }>(token(), `/api/replay/spawns?limit=80${cat ? `&category=${cat}` : ''}`)
+      ])
+      setReplayStatus(st)
+      setReplaySpawns(sp.spawns || [])
+    } catch (err) {
+      setReplayError(err instanceof Error ? err.message : 'Could not load replay info')
+    }
+  }
+
+  async function sendReplayAction (action: 'start' | 'stop' | 'clear') {
+    setReplayBusy(true)
+    setReplayError('')
+    try {
+      const res = await postJson<{ ok: boolean; status: ReplayStatus }>('/api/replay', { action })
+      if (res?.status) setReplayStatus(res.status)
+      if (action === 'clear') {
+        setReplayData(null)
+        setReplayPlaying(false)
+        setReplayFrameIdx(0)
+        setReplaySpawns([])
+      } else {
+        void refreshReplayMeta()
+      }
+    } catch (err) {
+      setReplayError(err instanceof Error ? err.message : 'Replay action failed')
+    } finally {
+      setReplayBusy(false)
+    }
+  }
+
+  async function setReplayRetention (hours: number) {
+    setReplayBusy(true)
+    setReplayError('')
+    try {
+      const res = await postJson<{ ok: boolean; status: ReplayStatus }>('/api/replay', {
+        action: 'config',
+        retentionHours: hours
+      })
+      if (res?.status) setReplayStatus(res.status)
+    } catch (err) {
+      setReplayError(err instanceof Error ? err.message : 'Could not update retention')
+    } finally {
+      setReplayBusy(false)
+    }
+  }
+
+  async function loadReplayWindow (minutes: number) {
+    setReplayBusy(true)
+    setReplayError('')
+    setReplayPlaying(false)
+    try {
+      const st = await api<ReplayStatus>(token(), '/api/replay/status')
+      setReplayStatus(st)
+      const to = st.newestT || Date.now()
+      const from = to - minutes * 60 * 1000
+      const payload = await api<ReplayRangePayload>(token(), `/api/replay?from=${from}&to=${to}`)
+      setReplayData(payload)
+      setReplayFrameIdx(0)
+      if (!payload.frames.length) {
+        setReplayError('No recorded frames in that window yet.')
+      }
+    } catch (err) {
+      setReplayError(err instanceof Error ? err.message : 'Could not load replay')
+    } finally {
+      setReplayBusy(false)
+    }
+  }
+
+  async function jumpToSpawn (sp: ReplayEntityMeta) {
+    if (mode() === '3d') {
+      setPovMode(false)
+      map3d?.focusPoint(sp.spawnX, sp.spawnY + 0.5, sp.spawnZ)
+    }
+    setReplayBusy(true)
+    setReplayError('')
+    setReplayPlaying(false)
+    try {
+      const from = sp.spawnT - 5000
+      const to = sp.spawnT + 55000
+      const payload = await api<ReplayRangePayload>(token(), `/api/replay?from=${from}&to=${to}`)
+      setReplayData(payload)
+      let best = 0
+      for (let i = 0; i < payload.frames.length; i++) {
+        if (payload.frames[i].t >= sp.spawnT) {
+          best = i
+          break
+        }
+      }
+      setReplayFrameIdx(best)
+    } catch (err) {
+      setReplayError(err instanceof Error ? err.message : 'Could not jump to spawn')
+    } finally {
+      setReplayBusy(false)
+    }
+  }
+
+  function exitReplay () {
+    setReplayPlaying(false)
+    setReplayData(null)
+    setReplayFrameIdx(0)
+  }
 
   function toggleSpawnArea () {
     const next = !showSpawnArea()
@@ -867,6 +1117,16 @@ export default function MapScreen (props: { active: boolean }) {
               onClick={toggleSpawnArea}
             />
             <ToolBtn
+              icon="replay"
+              label={showReplayPanel() ? 'Hide entity replay' : 'Entity spawn replay (4 Hz)'}
+              active={showReplayPanel() || Boolean(replayData())}
+              onClick={() => {
+                const next = !showReplayPanel()
+                setShowReplayPanel(next)
+                sessionStorage.setItem(REPLAY_PANEL_KEY, next ? '1' : '0')
+              }}
+            />
+            <ToolBtn
               icon="layers"
               label={show3dPanel() ? 'Hide 3D options' : 'Show 3D options'}
               active={show3dPanel()}
@@ -935,7 +1195,7 @@ export default function MapScreen (props: { active: boolean }) {
             </div>
           )}
         </Show>
-        <Show when={showHands() || showEntityCounter() || (mode() === '3d' && (show3dPanel() || showSpawnArea())) || (mode() === '2d' && (selectOn() || showStructures()))}>
+        <Show when={showHands() || showEntityCounter() || (mode() === '3d' && (show3dPanel() || showSpawnArea() || showReplayPanel())) || (mode() === '2d' && (selectOn() || showStructures()))}>
           <div class="map-left-panels" onPointerDown={(event) => event.stopPropagation()}>
             <Show when={showHands()}>
               <div class="map-controls">
@@ -1126,6 +1386,207 @@ export default function MapScreen (props: { active: boolean }) {
                               <span class="map-counter-dist">{Math.round(row.nearestDist!)}b</span>
                             </Show>
                             <span class="map-counter-qty">×{row.count}</span>
+                          </button>
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                </Show>
+              </div>
+            </Show>
+            <Show when={mode() === '3d' && showReplayPanel()}>
+              <div class="map-replay-panel">
+                <div class="map-counter-head">
+                  <p class="map-area-label">Entity Replay</p>
+                  <span class={(replayStatus()?.recording || state()?.replay?.recording) ? 'map-counter-total map-replay-rec' : 'map-counter-total'}>
+                    {replayData()
+                      ? 'REPLAY'
+                      : (replayStatus()?.recording || state()?.replay?.recording) ? 'REC 4Hz' : 'IDLE'}
+                  </span>
+                </div>
+                <div class="map-area-modes">
+                  <button
+                    type="button"
+                    class={(replayStatus()?.recording || state()?.replay?.recording) ? 'map-area-mode map-replay-rec' : 'map-area-mode on'}
+                    disabled={replayBusy()}
+                    onClick={() => sendReplayAction((replayStatus()?.recording || state()?.replay?.recording) ? 'stop' : 'start')}
+                  >
+                    {(replayStatus()?.recording || state()?.replay?.recording) ? 'Stop Rec' : 'Record'}
+                  </button>
+                  <button
+                    type="button"
+                    class="map-area-mode"
+                    disabled={replayBusy()}
+                    onClick={() => void refreshReplayMeta()}
+                  >
+                    Refresh
+                  </button>
+                  <button
+                    type="button"
+                    class="map-area-mode"
+                    disabled={replayBusy()}
+                    onClick={() => sendReplayAction('clear')}
+                  >
+                    Clear
+                  </button>
+                  <Show when={replayData()}>
+                    <button type="button" class="map-area-mode on" onClick={exitReplay}>
+                      Live
+                    </button>
+                  </Show>
+                </div>
+                <Show when={replayStatus()}>
+                  {(st) => (
+                    <p class="map-replay-meta">
+                      {st().entityCount} spawns · {formatBytes(st().dbBytes)} · {st().retentionHours >= 24 && st().retentionHours % 24 === 0 ? `${st().retentionHours / 24}d` : `${st().retentionHours}h`} cap
+                    </p>
+                  )}
+                </Show>
+                <div class="map-area-modes">
+                  <For each={[
+                    { h: 24, label: '1d' },
+                    { h: 168, label: '7d' },
+                    { h: 720, label: '30d' }
+                  ]}>
+                    {(opt) => (
+                      <button
+                        type="button"
+                        class={replayStatus()?.retentionHours === opt.h ? 'map-area-mode on' : 'map-area-mode'}
+                        disabled={replayBusy()}
+                        onClick={() => void setReplayRetention(opt.h)}
+                      >
+                        Keep {opt.label}
+                      </button>
+                    )}
+                  </For>
+                </div>
+                <div class="map-area-modes">
+                  <For each={[2, 5, 15, 30] as const}>
+                    {(mins) => (
+                      <button
+                        type="button"
+                        class="map-area-mode"
+                        disabled={replayBusy()}
+                        onClick={() => void loadReplayWindow(mins)}
+                      >
+                        Last {mins}m
+                      </button>
+                    )}
+                  </For>
+                </div>
+                <Show when={replayData() && replayData()!.frames.length > 0}>
+                  <div class="map-replay-scrubber">
+                    <div class="map-area-modes">
+                      <button
+                        type="button"
+                        class={replayPlaying() ? 'map-area-mode on' : 'map-area-mode'}
+                        onClick={() => {
+                          if (!replayPlaying() && replayFrameIdx() >= replayData()!.frames.length - 1) {
+                            setReplayFrameIdx(0)
+                          }
+                          setReplayPlaying(!replayPlaying())
+                        }}
+                      >
+                        {replayPlaying() ? 'Pause' : 'Play'}
+                      </button>
+                      <For each={[0.5, 1, 2, 4] as const}>
+                        {(spd) => (
+                          <button
+                            type="button"
+                            class={replaySpeed() === spd ? 'map-area-mode on' : 'map-area-mode'}
+                            onClick={() => setReplaySpeed(spd)}
+                          >
+                            {spd}×
+                          </button>
+                        )}
+                      </For>
+                      <button
+                        type="button"
+                        class={replayTrails() ? 'map-area-mode on' : 'map-area-mode'}
+                        onClick={() => setReplayTrails(!replayTrails())}
+                      >
+                        Trails
+                      </button>
+                    </div>
+                    <input
+                      type="range"
+                      class="map-slider"
+                      min="0"
+                      max={Math.max(0, replayData()!.frames.length - 1)}
+                      value={replayFrameIdx()}
+                      onInput={(e) => {
+                        setReplayPlaying(false)
+                        setReplayFrameIdx(Number(e.currentTarget.value))
+                      }}
+                    />
+                    <div class="map-replay-time">
+                      <span>{formatClock(replayData()!.frames[replayFrameIdx()]?.t || replayData()!.from)}</span>
+                      <span>
+                        {replayFrameIdx() + 1}/{replayData()!.frames.length} · {replayData()!.frames[replayFrameIdx()]?.e.length || 0} mobs
+                      </span>
+                    </div>
+                  </div>
+                </Show>
+                <div class="map-counter-head">
+                  <p class="map-area-label">Spawn Origins (exact float)</p>
+                  <div class="map-area-modes">
+                    <button
+                      type="button"
+                      class={replaySpawnFilter() === 'hostile' ? 'map-area-mode on' : 'map-area-mode'}
+                      onClick={() => { setReplaySpawnFilter('hostile'); void refreshReplayMeta() }}
+                    >
+                      Hostile
+                    </button>
+                    <button
+                      type="button"
+                      class={replaySpawnFilter() === '' ? 'map-area-mode on' : 'map-area-mode'}
+                      onClick={() => { setReplaySpawnFilter(''); void refreshReplayMeta() }}
+                    >
+                      All
+                    </button>
+                  </div>
+                </div>
+                <Show when={replayError()}>
+                  <p class="error">{replayError()}</p>
+                </Show>
+                <Show
+                  when={replaySpawns().length > 0}
+                  fallback={<p class="map-area-hint">Press Record to log exact spawn origins at 4 Hz.</p>}
+                >
+                  <ul class="map-counter-list">
+                    <For each={replaySpawns()}>
+                      {(sp) => (
+                        <li>
+                          <button
+                            type="button"
+                            class="map-counter-row"
+                            title={`Jump to ${sp.name} spawn at ${sp.spawnX.toFixed(2)}, ${sp.spawnY.toFixed(2)}, ${sp.spawnZ.toFixed(2)}`}
+                            onClick={() => void jumpToSpawn(sp)}
+                          >
+                            <span
+                              class="map-structure-swatch"
+                              style={{
+                                background: '#' + entityPalette({
+                                  id: sp.id,
+                                  type: sp.type,
+                                  name: sp.name,
+                                  category: sp.category,
+                                  x: sp.spawnX,
+                                  y: sp.spawnY,
+                                  z: sp.spawnZ,
+                                  yaw: 0,
+                                  pitch: 0,
+                                  distance: null
+                                }).toString(16).padStart(6, '0')
+                              }}
+                            />
+                            <span class="map-counter-name">
+                              {sp.name}
+                              <span class="map-spawn-coords">
+                                {' '}{sp.spawnX.toFixed(2)}, {sp.spawnY.toFixed(2)}, {sp.spawnZ.toFixed(2)}
+                              </span>
+                            </span>
+                            <span class="map-counter-dist">{formatClock(sp.spawnT)}</span>
                           </button>
                         </li>
                       )}

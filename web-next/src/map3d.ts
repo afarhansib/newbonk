@@ -24,6 +24,18 @@ export interface SpawnAnchor {
   z: number
 }
 
+export interface ReplayTrail3D {
+  color: number
+  spawn: [number, number, number]
+  points: Array<[number, number, number]>
+}
+
+export interface ReplayOverlay3D {
+  sig: string
+  entities: WorldEntity[]
+  trails?: ReplayTrail3D[]
+}
+
 const EYE_HEIGHT = 1.62
 const BODY_HEIGHT = 1.8
 const BODY_WIDTH = 0.6
@@ -298,6 +310,7 @@ export class WorldMap3D {
   private spawnPinLabel: THREE.Sprite | null = null
   private spawnPinLabelText = ''
   private spawnPinGeos: THREE.BufferGeometry[] = []
+  private replayOverlay: ReplayOverlay3D | null = null
   private matCache = new Map<string, THREE.Material>()
   private hoverOutline: THREE.LineSegments
   private gazeOutline: THREE.LineSegments
@@ -627,6 +640,14 @@ export class WorldMap3D {
       this.spawnAnchor?.z === next?.z
     ) return
     this.spawnAnchor = next
+    this.dirty = true
+  }
+
+  setReplayOverlay (overlay: ReplayOverlay3D | null) {
+    if (this.replayOverlay === overlay) return
+    if (this.replayOverlay?.sig === overlay?.sig && Boolean(this.replayOverlay) === Boolean(overlay)) return
+    this.replayOverlay = overlay
+    this.markerSig = ''
     this.dirty = true
   }
 
@@ -1342,8 +1363,10 @@ export class WorldMap3D {
       .filter((p) => !p.self && p.hasPosition)
       .map((p) => `${p.id}:${p.x.toFixed(2)},${p.y.toFixed(2)},${p.z.toFixed(2)},${(p.yaw || 0).toFixed(0)}`)
       .join('|')
+    const activeEntities = this.replayOverlay ? this.replayOverlay.entities : (state?.entities || [])
+    const replaySig = this.replayOverlay ? this.replayOverlay.sig : 'live'
     const entitiesSig = (this.showEntities || anyEntTracer)
-      ? (state?.entities || [])
+      ? activeEntities
           .filter((e) => (this.showEntities && this.entityFilters[e.category]) || this.tracerFilters[e.category])
           .map((e) => `${e.id}:${e.x.toFixed(1)},${e.y.toFixed(1)},${e.z.toFixed(1)},${Math.round((e.yaw || 0) / 15)},${e.bbWidth ?? ''}:${e.variant ?? ''}:${e.scale ?? ''}`)
           .join('|')
@@ -1356,7 +1379,7 @@ export class WorldMap3D {
     const homeSig = home ? `${home.x},${home.y},${home.z}` : 'none'
     const mine = state?.botAction?.mining
     const mineSig = mine ? `${mine.x},${mine.y},${mine.z}` : 'none'
-    const nextSig = `${selfSig}#${playersSig}#${entitiesSig}#${pathSig}#${homeSig}#${mineSig}#${tracerSig}`
+    const nextSig = `${replaySig}#${selfSig}#${playersSig}#${entitiesSig}#${pathSig}#${homeSig}#${mineSig}#${tracerSig}`
     if (nextSig === this.markerSig) return
     this.markerSig = nextSig
 
@@ -1383,13 +1406,48 @@ export class WorldMap3D {
       this.markers.add(selfModel)
     }
 
-    if (this.showEntities && state.entities?.length) {
+    if (this.showEntities && activeEntities.length) {
       let labeled = 0
-      for (const ent of state.entities) {
+      for (const ent of activeEntities) {
         if (!this.entityFilters[ent.category]) continue
         const showLabel = labeled < 18 && (ent.distance == null || ent.distance <= 24)
         if (showLabel) labeled++
         this.entityGroup.add(this.buildEntityModel(ent, showLabel))
+      }
+    }
+
+    if (this.replayOverlay?.trails?.length) {
+      const segPos: number[] = []
+      const segCol: number[] = []
+      for (const trail of this.replayOverlay.trails) {
+        const c = new THREE.Color(trail.color)
+        const [sx, sy, sz] = trail.spawn
+        // Exact float spawn-origin pin (small bright diamond + vertical stem)
+        const pin = new THREE.Mesh(this.unitBox, this.basicMat(trail.color, 0.92))
+        pin.scale.set(0.22, 0.22, 0.22)
+        pin.position.set(sx, sy + 0.14, sz)
+        pin.rotation.set(Math.PI / 4, Math.PI / 4, 0)
+        pin.renderOrder = 4
+        this.pathGroup.add(pin)
+
+        segPos.push(sx, sy, sz, sx, sy + 1.4, sz)
+        segCol.push(c.r, c.g, c.b, c.r, c.g, c.b)
+
+        const pts = trail.points
+        for (let i = 1; i < pts.length; i++) {
+          const a = pts[i - 1]
+          const b = pts[i]
+          segPos.push(a[0], a[1] + 0.12, a[2], b[0], b[1] + 0.12, b[2])
+          segCol.push(c.r, c.g, c.b, c.r, c.g, c.b)
+        }
+      }
+      if (segPos.length > 0) {
+        const geo = new THREE.BufferGeometry()
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(segPos, 3))
+        geo.setAttribute('color', new THREE.Float32BufferAttribute(segCol, 3))
+        const lines = new THREE.LineSegments(geo, this.tracerMat)
+        lines.renderOrder = 4
+        this.pathGroup.add(lines)
       }
     }
 
@@ -1436,7 +1494,7 @@ export class WorldMap3D {
         }
       }
       if (anyEntTracer) {
-        for (const ent of state.entities || []) {
+        for (const ent of activeEntities) {
           if (!this.tracerFilters[ent.category]) continue
           pushSeg(ent.x, ent.y + entityTracerY(ent), ent.z, entityPalette(ent))
         }

@@ -22,6 +22,7 @@ const ICONS = {
   cull: 'flip_to_front',
   entities: 'pets',
   'entity-counter': 'format_list_numbered',
+  replay: 'history',
   glass: 'grid_on',
   water: 'water_drop',
   pov: 'visibility',

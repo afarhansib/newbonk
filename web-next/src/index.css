@@ -557,7 +557,8 @@ md-list {
 .map-structures,
 .map-controls,
 .map-spawn-panel,
-.map-entity-counter {
+.map-entity-counter,
+.map-replay-panel {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -575,6 +576,37 @@ md-list {
 }
 .map-entity-counter {
   max-height: min(58%, 420px);
+}
+.map-replay-panel {
+  max-height: min(62%, 460px);
+}
+.map-replay-rec {
+  background: #c62828 !important;
+  color: #fff !important;
+}
+.map-replay-scrubber {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.map-replay-time {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--md-sys-color-on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
+.map-replay-meta {
+  font-size: 11px;
+  color: var(--md-sys-color-on-surface-variant);
+  font-variant-numeric: tabular-nums;
+  margin: 0;
+}
+.map-spawn-coords {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--md-sys-color-on-surface-variant);
+  font-variant-numeric: tabular-nums;
 }
 .map-counter-head {
   display: flex;
