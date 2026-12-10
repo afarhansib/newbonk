@@ -16,6 +16,7 @@ export interface HoverInfo3D {
   label: string
   kind: 'block' | 'entity'
   face?: number
+  entity?: WorldEntity
 }
 
 export interface SpawnAnchor {
@@ -1278,7 +1279,8 @@ export class WorldMap3D {
       y: Math.floor(ent.y),
       z: Math.floor(ent.z),
       label: ent.nametag ? `${ent.name} (${ent.nametag})` : ent.name,
-      kind: 'entity'
+      kind: 'entity',
+      entity: ent
     }
 
     const { group, hit, labelY } = buildEntityMesh(ent, {

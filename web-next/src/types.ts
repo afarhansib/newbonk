@@ -88,6 +88,33 @@ export interface ReplayRangePayload {
   frames: ReplayFrame[]
 }
 
+export interface ReplayCapHog extends ReplayEntityMeta {
+  ageMs: number
+  alive: boolean
+}
+
+export interface ReplayHotspot {
+  bx: number
+  by: number
+  bz: number
+  x: number
+  y: number
+  z: number
+  count: number
+  maxAgeMs: number
+  lastSpawnT: number
+  mobs: string
+}
+
+export interface ReplayAnalyzePayload {
+  hours: number
+  minAgeSec: number
+  category: string
+  totalSpawns: number
+  capHogs: ReplayCapHog[]
+  hotspots: ReplayHotspot[]
+}
+
 export interface ChatLine {
   id?: number
   at: string

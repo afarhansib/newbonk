@@ -558,7 +558,8 @@ md-list {
 .map-controls,
 .map-spawn-panel,
 .map-entity-counter,
-.map-replay-panel {
+.map-replay-panel,
+.map-inspect-card {
   display: flex;
   flex-direction: column;
   gap: 8px;
