@@ -5,7 +5,7 @@ const bedrock = require('bedrock-protocol')
 const JWT = require('jsonwebtoken')
 const { loadDotEnv } = require('./lib/load-env')
 const { fetchServerInfo } = require('./lib/fetch-server-info')
-const { resolveBedrockVersion } = require('./lib/resolve-version')
+const { resolveBedrockVersion, supportedVersions } = require('./lib/resolve-version')
 const { attachHttpNethernetSignalling } = require('./lib/http-nethernet-signalling')
 const { attachClientReadyHandshake } = require('./lib/client-ready')
 const { attachWorldSync } = require('./lib/world-sync')
@@ -233,11 +233,43 @@ async function connect () {
         return
       }
     }
+  } else {
+    try {
+      const ad = await bedrock.ping({ host, port, transport: 'raknet', timeout: pingTimeout })
+      if (ad && (ad.version || ad.protocol != null)) {
+        serverInfo = {
+          name: ad.motd || host,
+          version: ad.version || '',
+          protocol: ad.protocol != null ? Number(ad.protocol) : undefined,
+          players: ad.playersOnline ?? 0,
+          maxPlayers: ad.playersMax ?? 0
+        }
+        if (!version && serverInfo.version) version = serverInfo.version
+        log(`Server ${serverInfo.name} — Bedrock ${serverInfo.version} (protocol ${serverInfo.protocol}), ${serverInfo.players}/${serverInfo.maxPlayers} online`)
+        touchActivity()
+      }
+    } catch (err) {
+      log('RakNet ping failed:', err.message)
+    }
   }
 
+  const envProtocol = Number(process.env.PROTOCOL_VERSION)
+  const serverProtocol = Number.isFinite(envProtocol) && envProtocol > 0
+    ? envProtocol
+    : (serverInfo?.protocol != null && Number.isFinite(Number(serverInfo.protocol)) ? Number(serverInfo.protocol) : null)
+
+  let protocolOverride = null
+  let advertisedGameVersion = null
+
   try {
-    const resolved = resolveBedrockVersion(version, serverInfo?.protocol)
-    if (serverInfo && resolved !== serverInfo.version) {
+    const requestedVersion = version || serverInfo?.version
+    const resolved = resolveBedrockVersion(requestedVersion, serverProtocol)
+    const codecProtocol = supportedVersions[resolved]
+    if (serverProtocol != null && codecProtocol != null && serverProtocol !== codecProtocol) {
+      protocolOverride = serverProtocol
+      advertisedGameVersion = serverInfo?.version || (requestedVersion !== resolved ? requestedVersion : null)
+      log(`Library has no data for ${advertisedGameVersion || requestedVersion || 'server'} (protocol ${protocolOverride}); using ${resolved} codec with protocol override ${protocolOverride}`)
+    } else if (serverInfo && resolved !== serverInfo.version) {
       log(`Library has no data for ${serverInfo.version}; using ${resolved} (same protocol ${serverInfo.protocol})`)
     }
     version = resolved
@@ -270,6 +302,10 @@ async function connect () {
   log(`Connecting to ${host}:${port} as ${username} (transport=${transport}, offline=${offline})…`)
   dashboard.note(`Connecting to ${host}:${port}`)
 
+  const initialSkinData = advertisedGameVersion
+    ? { ...(skinData || {}), GameVersion: advertisedGameVersion }
+    : (skinData || undefined)
+
   const clientOptions = {
     host,
     port,
@@ -284,7 +320,7 @@ async function connect () {
     conLog: (msg) => log('[bedrock]', msg),
     autoInitPlayer: true,
     batchingInterval: Number(process.env.BATCHING_INTERVAL_MS || 10) || 10,
-    skinData: skinData || undefined
+    skinData: initialSkinData
   }
 
   if (transport === 'nethernet') {
@@ -294,7 +330,10 @@ async function connect () {
       nethernet: { networkId: 1n, signalling: 'lan' }
     })
   } else {
-    Object.assign(clientOptions, { raknetBackend })
+    Object.assign(clientOptions, {
+      raknetBackend,
+      skipPing: Boolean(serverInfo)
+    })
   }
 
   if (desired.get() !== 'running') {
@@ -303,6 +342,14 @@ async function connect () {
   }
 
   client = bedrock.createClient(clientOptions)
+  if (protocolOverride != null) {
+    client.options.protocolVersion = protocolOverride
+    const origValidate = client.validateOptions.bind(client)
+    client.validateOptions = () => {
+      origValidate()
+      client.options.protocolVersion = protocolOverride
+    }
+  }
   client.on('session', (profile) => {
     const name = String(profile?.name || '').trim()
     if (!name) return
@@ -320,16 +367,21 @@ async function connect () {
     }
   })
 
-  const origUserChain = client.createClientUserChain.bind(client)
-  client.createClientUserChain = (privateKey) => {
-    try {
-      const refreshed = loadSkinData(__dirname, { log: () => {} })
-      if (refreshed) client.options.skinData = refreshed
-    } catch (_) { /* keep previous */ }
-    origUserChain(privateKey)
-    if (process.env.SKIN_LOG_LOGIN === '1' && client.clientUserChain) {
-      const d = JWT.decode(client.clientUserChain)
-      log(`Login JWT skin: SkinId=${String(d?.SkinId || '').slice(0, 52)}… Override=${d?.OverrideSkin} Trusted=${d?.TrustedSkin}`)
+  if (typeof client.createClientUserChain === 'function') {
+    const origUserChain = client.createClientUserChain.bind(client)
+    client.createClientUserChain = (privateKey) => {
+      try {
+        const refreshed = loadSkinData(__dirname, { log: () => {} })
+        if (refreshed) client.options.skinData = refreshed
+      } catch (_) { /* keep previous */ }
+      if (advertisedGameVersion) {
+        client.options.skinData = { ...(client.options.skinData || {}), GameVersion: advertisedGameVersion }
+      }
+      origUserChain(privateKey)
+      if (process.env.SKIN_LOG_LOGIN === '1' && client.clientUserChain) {
+        const d = JWT.decode(client.clientUserChain)
+        log(`Login JWT skin: SkinId=${String(d?.SkinId || '').slice(0, 52)}… Override=${d?.OverrideSkin} Trusted=${d?.TrustedSkin}`)
+      }
     }
   }
 
