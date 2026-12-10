@@ -112,7 +112,7 @@ export default function SettingsScreen () {
     }
   }
 
-  async function patchBehavior (key: 'quietCommands' | 'antiAfk' | 'autoWalkHome' | 'autoSleep', value: boolean) {
+  async function patchBehavior (key: 'quietCommands' | 'antiAfk' | 'autoWalkHome' | 'autoSleep' | 'autoEat', value: boolean) {
     setError('')
     try {
       await postJson('/api/settings', { action: 'patch', [key]: value })
@@ -387,6 +387,20 @@ export default function SettingsScreen () {
             onChange={(event) => {
               const target = event.currentTarget as HTMLElement & { selected: boolean }
               void patchBehavior('autoSleep', Boolean(target.selected))
+            }}
+          />
+        </label>
+        <label class="setting-toggle">
+          <span>
+            <strong>Auto-eat food</strong>
+            <span class="muted">Automatically eat food from hotbar or inventory when hungry or healing.</span>
+          </span>
+          <md-switch
+            selected={state()?.settings?.autoEat !== false}
+            aria-label="Auto-eat food"
+            onChange={(event) => {
+              const target = event.currentTarget as HTMLElement & { selected: boolean }
+              void patchBehavior('autoEat', Boolean(target.selected))
             }}
           />
         </label>

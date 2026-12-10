@@ -154,6 +154,8 @@ export interface DashState {
   seed: string | null
   health: number | null
   maxHealth: number
+  hunger?: number | null
+  maxHunger?: number
   onlineSince: string | null
   lastDisconnect: string
   farm: { total: number; perMin?: number; perHour?: number; since?: string; mobs: { name?: string; type?: string; count: number }[] }
@@ -173,6 +175,7 @@ export interface DashState {
     antiAfk?: boolean
     autoWalkHome?: boolean
     autoSleep?: boolean
+    autoEat?: boolean
     home?: SavedPoint | null
     bed?: SavedPoint | null
   }

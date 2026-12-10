@@ -10,6 +10,7 @@ const { attachHttpNethernetSignalling } = require('./lib/http-nethernet-signalli
 const { attachClientReadyHandshake } = require('./lib/client-ready')
 const { attachWorldSync } = require('./lib/world-sync')
 const { attachAutoRespawn } = require('./lib/auto-respawn')
+const { attachAutoEat } = require('./lib/auto-eat')
 const { attachChatLog, loadVanillaLang } = require('./lib/chat-log')
 const { attachChatCommands } = require('./lib/chat-commands')
 const { attachInventory } = require('./lib/inventory')
@@ -393,7 +394,14 @@ async function connect () {
     getBlockInfo: (x, y, z) => dashboard.worldQuery.getBlockInfo(x, y, z)
   })
   const inventory = attachInventory(client, { log, version: () => client.version || version })
-  dashboard.attach(client, { movement, inventory, log })
+  const autoEat = attachAutoEat(client, {
+    inventory,
+    movement,
+    settings,
+    log,
+    onUpdate: (msg) => dashboard.note(`[eat] ${msg}`)
+  })
+  dashboard.attach(client, { movement, inventory, autoEat, log })
   const reroller = attachTradeReroller(client, {
     log,
     projectRoot: __dirname,
@@ -422,6 +430,7 @@ async function connect () {
     movement,
     settings,
     inventory,
+    autoEat,
     reroller,
     afkMiner,
     hallPacker,

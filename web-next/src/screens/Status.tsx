@@ -98,6 +98,16 @@ export default function StatusScreen () {
     const h = health()
     return h != null && h <= Math.min(6, maxHealth() * 0.3)
   }
+  const hunger = () => {
+    const current = state()
+    if (!current || current.hunger == null) return null
+    return Math.max(0, Math.round(current.hunger))
+  }
+  const maxHunger = () => state()?.maxHunger || 20
+  const lowHunger = () => {
+    const f = hunger()
+    return f != null && f <= 6
+  }
 
   const statusTone = () => {
     const snap = state()
@@ -314,6 +324,17 @@ export default function StatusScreen () {
               prop:value={health() == null ? 0 : health()!}
               prop:max={maxHealth()}
               aria-label="Health"
+            />
+          </div>
+          <div class={lowHunger() ? 'health-block health-low' : 'health-block'}>
+            <div class="health-row">
+              <span class="muted">Hunger</span>
+              <span class="mono">{hunger() == null ? '—' : `${hunger()} / ${maxHunger()}`}</span>
+            </div>
+            <md-linear-progress
+              prop:value={hunger() == null ? 0 : hunger()!}
+              prop:max={maxHunger()}
+              aria-label="Hunger"
             />
           </div>
 

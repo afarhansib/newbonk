@@ -1255,6 +1255,13 @@ export default function MapScreen (props: { active: boolean }) {
                   <button
                     type="button"
                     class="map-area-mode"
+                    onClick={() => postAction({ action: 'eat' })}
+                  >
+                    Eat
+                  </button>
+                  <button
+                    type="button"
+                    class="map-area-mode"
                     onClick={() => postAction({ action: 'stop' })}
                   >
                     Stop
