@@ -9,6 +9,12 @@ let olderDone = false
 
 export { chatLines }
 
+export function resetChat () {
+  setChatLines([])
+  olderBusy = false
+  olderDone = false
+}
+
 export function chatTail () {
   return chatLines().slice(-40)
 }

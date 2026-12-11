@@ -7,6 +7,7 @@ const ICONS = {
   trades: 'menu_book',
   skins: 'checkroom',
   fleet: 'hub',
+  more: 'more_horiz',
   list: 'format_list_bulleted',
   settings: 'settings',
   'zoom-in': 'zoom_in',

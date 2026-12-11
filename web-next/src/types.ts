@@ -84,6 +84,7 @@ export interface ReplayFrame {
 export interface ReplayRangePayload {
   from: number
   to: number
+  anchor?: { x: number; y: number; z: number; dim: string } | null
   entities: Record<string, ReplayEntityMeta>
   frames: ReplayFrame[]
 }

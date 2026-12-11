@@ -17,6 +17,8 @@ export interface HoverInfo3D {
   kind: 'block' | 'entity'
   face?: number
   entity?: WorldEntity
+  boxCenter?: [number, number, number]
+  boxSize?: [number, number, number]
 }
 
 export interface SpawnAnchor {
@@ -35,6 +37,7 @@ export interface ReplayOverlay3D {
   sig: string
   entities: WorldEntity[]
   trails?: ReplayTrail3D[]
+  anchor?: { x: number; y: number; z: number; dim?: string } | null
 }
 
 const EYE_HEIGHT = 1.62
@@ -313,7 +316,13 @@ export class WorldMap3D {
   private spawnPinGeos: THREE.BufferGeometry[] = []
   private replayOverlay: ReplayOverlay3D | null = null
   private matCache = new Map<string, THREE.Material>()
+  private hitProxyMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false })
   private hoverOutline: THREE.LineSegments
+  private hoverFill: THREE.Mesh
+  private selectedOutline: THREE.LineSegments
+  private selectedFill: THREE.Mesh
+  private selectedEntityId: string | null = null
+  private entityBounds = new Map<string, { center: [number, number, number]; size: [number, number, number] }>()
   private gazeOutline: THREE.LineSegments
   private mineOutline: THREE.LineSegments
   private gazeLine: THREE.Line
@@ -466,7 +475,29 @@ export class WorldMap3D {
 
     this.hoverOutline = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0xffffff, depthTest: true }))
     this.hoverOutline.visible = false
+    this.hoverOutline.renderOrder = 4
     this.scene.add(this.hoverOutline)
+
+    this.hoverFill = new THREE.Mesh(
+      this.unitBox,
+      new THREE.MeshBasicMaterial({ color: 0x64ffda, transparent: true, opacity: 0.16, depthWrite: false })
+    )
+    this.hoverFill.visible = false
+    this.hoverFill.renderOrder = 4
+    this.scene.add(this.hoverFill)
+
+    this.selectedOutline = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0xffd54f, depthTest: false }))
+    this.selectedOutline.visible = false
+    this.selectedOutline.renderOrder = 5
+    this.scene.add(this.selectedOutline)
+
+    this.selectedFill = new THREE.Mesh(
+      this.unitBox,
+      new THREE.MeshBasicMaterial({ color: 0xffd54f, transparent: true, opacity: 0.14, depthWrite: false })
+    )
+    this.selectedFill.visible = false
+    this.selectedFill.renderOrder = 4
+    this.scene.add(this.selectedFill)
 
     this.gazeOutline = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0xffe082, transparent: true, opacity: 0.75 }))
     this.gazeOutline.visible = false
@@ -521,6 +552,10 @@ export class WorldMap3D {
     this.matCache.clear()
     this.hoverOutline.geometry.dispose()
     ;(this.hoverOutline.material as THREE.Material).dispose()
+    ;(this.hoverFill.material as THREE.Material).dispose()
+    ;(this.selectedOutline.material as THREE.Material).dispose()
+    ;(this.selectedFill.material as THREE.Material).dispose()
+    this.hitProxyMat.dispose()
     ;(this.gazeOutline.material as THREE.Material).dispose()
     ;(this.mineOutline.material as THREE.Material).dispose()
     this.gazeLine.geometry.dispose()
@@ -652,11 +687,36 @@ export class WorldMap3D {
     this.dirty = true
   }
 
+  setSelectedEntityId (id: string | null) {
+    if (this.selectedEntityId === id) return
+    this.selectedEntityId = id
+    this.updateSelectedHighlight()
+    this.dirty = true
+  }
+
+  private updateSelectedHighlight () {
+    const id = this.selectedEntityId
+    const b = id ? this.entityBounds.get(id) : undefined
+    if (b && this.showEntities) {
+      const [cx, cy, cz] = b.center
+      const [sx, sy, sz] = b.size
+      this.selectedOutline.position.set(cx, cy, cz)
+      this.selectedOutline.scale.set(sx + 0.14, sy + 0.14, sz + 0.14)
+      this.selectedOutline.visible = true
+      this.selectedFill.position.set(cx, cy, cz)
+      this.selectedFill.scale.set(sx + 0.12, sy + 0.12, sz + 0.12)
+      this.selectedFill.visible = true
+    } else {
+      this.selectedOutline.visible = false
+      this.selectedFill.visible = false
+    }
+  }
+
   focusPoint (x: number, y: number, z: number) {
-    const self = this.live()?.self
+    const base = this.live()?.self || this.replayOverlay?.anchor
     this.povMode = false
-    if (self) {
-      this.panOffset.set(x - self.x, y - self.y, z - self.z)
+    if (base) {
+      this.panOffset.set(x - base.x, y - base.y, z - base.z)
     } else {
       this.target.set(x, y, z)
     }
@@ -777,9 +837,9 @@ export class WorldMap3D {
   }
 
   private syncTarget () {
-    const self = this.live()?.self
-    if (!self) return
-    this.target.set(self.x + this.panOffset.x, self.y + this.panOffset.y, self.z + this.panOffset.z)
+    const base = this.live()?.self || this.replayOverlay?.anchor
+    if (!base) return
+    this.target.set(base.x + this.panOffset.x, base.y + this.panOffset.y, base.z + this.panOffset.z)
   }
 
   private updateCamera () {
@@ -911,15 +971,41 @@ export class WorldMap3D {
   }
 
   private setHover (info: HoverInfo3D | null) {
+    const outlineMat = this.hoverOutline.material as THREE.LineBasicMaterial
     if (info) {
-      this.hoverOutline.position.set(info.x + 0.5, info.y + 0.5, info.z + 0.5)
-      this.hoverOutline.scale.setScalar(info.kind === 'entity' ? 0.75 : 1.008)
-      this.hoverOutline.visible = true
+      if (info.kind === 'entity' && info.boxCenter && info.boxSize) {
+        const [cx, cy, cz] = info.boxCenter
+        const [sx, sy, sz] = info.boxSize
+        this.hoverOutline.position.set(cx, cy, cz)
+        this.hoverOutline.scale.set(sx + 0.1, sy + 0.1, sz + 0.1)
+        outlineMat.color.setHex(0x64ffda)
+        this.hoverOutline.visible = true
+        this.hoverFill.position.set(cx, cy, cz)
+        this.hoverFill.scale.set(sx + 0.08, sy + 0.08, sz + 0.08)
+        this.hoverFill.visible = true
+        this.stage.style.cursor = 'pointer'
+      } else {
+        this.hoverOutline.position.set(info.x + 0.5, info.y + 0.5, info.z + 0.5)
+        this.hoverOutline.scale.setScalar(info.kind === 'entity' ? 0.75 : 1.008)
+        outlineMat.color.setHex(0xffffff)
+        this.hoverOutline.visible = true
+        this.hoverFill.visible = false
+        this.stage.style.cursor = ''
+      }
     } else {
       this.hoverOutline.visible = false
+      this.hoverFill.visible = false
+      this.stage.style.cursor = ''
     }
     const prev = this.currentHover
-    if (prev?.x === info?.x && prev?.y === info?.y && prev?.z === info?.z && prev?.label === info?.label && prev?.kind === info?.kind) {
+    if (
+      prev?.x === info?.x &&
+      prev?.y === info?.y &&
+      prev?.z === info?.z &&
+      prev?.label === info?.label &&
+      prev?.kind === info?.kind &&
+      prev?.entity?.id === info?.entity?.id
+    ) {
       return
     }
     this.currentHover = info
@@ -1088,19 +1174,22 @@ export class WorldMap3D {
   }
 
   private scheduleSection (state: DashState | null) {
-    if (!state || state.status === 'offline' || !state.self) return
+    const replayAnchor = this.replayOverlay?.anchor || null
+    const onlineSelf = state && state.status !== 'offline' ? state.self : null
+    const origin = onlineSelf || replayAnchor
+    if (!origin) return
     if (Date.now() < this.sectionRetryAt) return
-    const self = state.self
     const size = this.sectionSize
-    const bx = Math.floor(self.x)
-    const by = Math.trunc(self.y)
-    const bz = Math.floor(self.z)
+    const bx = Math.floor(origin.x)
+    const by = Math.trunc(origin.y)
+    const bz = Math.floor(origin.z)
     const half = Math.floor(size / 2)
     const ox = bx - half
     const oy = by - half
     const oz = bz - half
-    const placeKey = [state.dimension || '', ox, oy, oz, size].join(':')
-    const rev = state.terrainRev || 0
+    const dim = onlineSelf ? (state?.dimension || '') : (replayAnchor?.dim || state?.dimension || '')
+    const placeKey = [dim, ox, oy, oz, size].join(':')
+    const rev = state?.terrainRev || 0
     this.pendingX = bx
     this.pendingY = by
     this.pendingZ = bz
@@ -1113,13 +1202,13 @@ export class WorldMap3D {
       this.revTimer = 0
       if (!this.cube && size > 16) {
         this.placeTimer = 0
-        void this.requestSection(bx, by, bz, 16, true)
-        void this.requestSection(bx, by, bz, size, false)
+        void this.requestSection(bx, by, bz, 16, true, dim)
+        void this.requestSection(bx, by, bz, size, false, dim)
         return
       }
       this.placeTimer = window.setTimeout(() => {
         this.placeTimer = 0
-        void this.requestSection(this.pendingX, this.pendingY, this.pendingZ, size, false)
+        void this.requestSection(this.pendingX, this.pendingY, this.pendingZ, size, false, dim)
       }, 80)
       return
     }
@@ -1128,12 +1217,12 @@ export class WorldMap3D {
       this.revTimer = window.setTimeout(() => {
         this.revTimer = 0
         this.sectionRev = this.live()?.terrainRev || rev
-        void this.requestSection(this.pendingX, this.pendingY, this.pendingZ, size, false)
+        void this.requestSection(this.pendingX, this.pendingY, this.pendingZ, size, false, dim)
       }, 1000)
     }
   }
 
-  private async requestSection (x: number, y: number, z: number, size: SectionSize, isPreview: boolean) {
+  private async requestSection (x: number, y: number, z: number, size: SectionSize, isPreview: boolean, dim?: string) {
     const id = ++this.sectionRequest
     if (isPreview) this.activePreviewRequest = id
     else {
@@ -1147,6 +1236,7 @@ export class WorldMap3D {
       z: String(z),
       size: String(size)
     })
+    if (dim) params.set('dim', dim)
     const value = token()
     if (value) params.set('token', value)
     const bot = activeBot()
@@ -1185,6 +1275,7 @@ export class WorldMap3D {
     }
     this.pathGroup.clear()
     this.hitMeshes.length = 0
+    this.entityBounds.clear()
   }
 
   private addLabelSprite (parent: THREE.Object3D, text: string, y: number, color = '#ffffff'): THREE.Sprite | null {
@@ -1283,14 +1374,38 @@ export class WorldMap3D {
       entity: ent
     }
 
-    const { group, hit, labelY } = buildEntityMesh(ent, {
+    const { group, labelY } = buildEntityMesh(ent, {
       unitBox: this.unitBox,
       lambertMat: (c) => this.lambertMat(c),
       basicMat: (c, o) => this.basicMat(c, o)
     })
 
-    hit.userData.entityHover = hoverInfo
-    this.hitMeshes.push(hit)
+    group.updateMatrixWorld(true)
+    const box = new THREE.Box3().setFromObject(group)
+    const center = new THREE.Vector3()
+    const size = new THREE.Vector3()
+    if (!box.isEmpty()) {
+      box.getCenter(center)
+      box.getSize(size)
+    } else {
+      center.set(ent.x, ent.y + 0.8, ent.z)
+      size.set(0.7, 1.6, 0.7)
+    }
+    const sx = Math.max(0.48, size.x)
+    const sy = Math.max(0.48, size.y)
+    const sz = Math.max(0.48, size.z)
+    hoverInfo.boxCenter = [center.x, center.y, center.z]
+    hoverInfo.boxSize = [sx, sy, sz]
+    this.entityBounds.set(ent.id, { center: [center.x, center.y, center.z], size: [sx, sy, sz] })
+
+    // Full-body invisible raycast hit box (covers head, limbs, wings, and gaps cleanly)
+    const hitProxy = new THREE.Mesh(this.unitBox, this.hitProxyMat)
+    hitProxy.position.set(center.x - ent.x, center.y - ent.y, center.z - ent.z)
+    hitProxy.scale.set(sx + 0.14, sy + 0.14, sz + 0.14)
+    hitProxy.userData.entityHover = hoverInfo
+    group.add(hitProxy)
+    this.hitMeshes.push(hitProxy)
+
     if (showLabel) {
       this.addLabelSprite(group, ent.nametag || ent.name, labelY, '#e4eae3')
     }
@@ -1417,6 +1532,7 @@ export class WorldMap3D {
         this.entityGroup.add(this.buildEntityModel(ent, showLabel))
       }
     }
+    this.updateSelectedHighlight()
 
     if (this.replayOverlay?.trails?.length) {
       const segPos: number[] = []

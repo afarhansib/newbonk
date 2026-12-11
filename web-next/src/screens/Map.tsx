@@ -258,6 +258,7 @@ export default function MapScreen (props: { active: boolean }) {
   const [replayTrails, setReplayTrails] = createSignal(true)
   const [replayBusy, setReplayBusy] = createSignal(false)
   const [replayError, setReplayError] = createSignal('')
+  const [replayJumpAt, setReplayJumpAt] = createSignal('')
   const [replayTab, setReplayTab] = createSignal<'spawns' | 'hogs' | 'hotspots'>('spawns')
   const [analyzeHours, setAnalyzeHours] = createSignal<1 | 6 | 24 | 168>(6)
   const [analyzeMinAge, setAnalyzeMinAge] = createSignal<30 | 120 | 600>(30)
@@ -538,6 +539,11 @@ export default function MapScreen (props: { active: boolean }) {
   })
 
   createEffect(() => {
+    const ent = mode() === '3d' ? liveInspected() : null
+    map3d?.setSelectedEntityId(ent ? ent.id : null)
+  })
+
+  createEffect(() => {
     if (!showReplayPanel() || mode() !== '3d') return
     void refreshReplayMeta()
   })
@@ -647,7 +653,8 @@ export default function MapScreen (props: { active: boolean }) {
     const overlay: ReplayOverlay3D = {
       sig: `${data.from}:${data.to}:${idx}:${replayTrails() ? 1 : 0}:${JSON.stringify(filters)}`,
       entities,
-      trails
+      trails,
+      anchor: data.anchor || null
     }
     map3d?.setReplayOverlay(overlay)
   })
@@ -738,6 +745,24 @@ export default function MapScreen (props: { active: boolean }) {
     }
   }
 
+  async function loadReplayRange (from: number, to: number) {
+    setReplayBusy(true)
+    setReplayError('')
+    setReplayPlaying(false)
+    try {
+      const payload = await api<ReplayRangePayload>(token(), `/api/replay?from=${Math.round(from)}&to=${Math.round(to)}`)
+      setReplayData(payload)
+      setReplayFrameIdx(0)
+      if (!payload.frames.length) {
+        setReplayError('No recorded frames in that window.')
+      }
+    } catch (err) {
+      setReplayError(err instanceof Error ? err.message : 'Could not load replay')
+    } finally {
+      setReplayBusy(false)
+    }
+  }
+
   async function loadReplayWindow (minutes: number) {
     setReplayBusy(true)
     setReplayError('')
@@ -747,17 +772,41 @@ export default function MapScreen (props: { active: boolean }) {
       setReplayStatus(st)
       const to = st.newestT || Date.now()
       const from = to - minutes * 60 * 1000
-      const payload = await api<ReplayRangePayload>(token(), `/api/replay?from=${from}&to=${to}`)
-      setReplayData(payload)
-      setReplayFrameIdx(0)
-      if (!payload.frames.length) {
-        setReplayError('No recorded frames in that window yet.')
-      }
+      await loadReplayRange(from, to)
     } catch (err) {
       setReplayError(err instanceof Error ? err.message : 'Could not load replay')
-    } finally {
       setReplayBusy(false)
     }
+  }
+
+  async function shiftReplayWindow (dir: -1 | 1) {
+    const cur = replayData()
+    const st = replayStatus()
+    const span = cur ? Math.max(2 * 60 * 1000, cur.to - cur.from) : 30 * 60 * 1000
+    const baseTo = cur ? cur.to : (st?.newestT || Date.now())
+    const baseFrom = cur ? cur.from : (baseTo - span)
+    let nextFrom = baseFrom + dir * span
+    let nextTo = baseTo + dir * span
+    if (st?.newestT && nextTo > st.newestT) {
+      nextTo = st.newestT
+      nextFrom = nextTo - span
+    }
+    if (st?.oldestT && nextFrom < st.oldestT) {
+      nextFrom = st.oldestT
+      nextTo = nextFrom + span
+    }
+    await loadReplayRange(nextFrom, nextTo)
+  }
+
+  async function jumpReplayToInput () {
+    const raw = replayJumpAt().trim()
+    if (!raw) return
+    const ts = Date.parse(raw)
+    if (!Number.isFinite(ts)) {
+      setReplayError('Pick a valid date/time first.')
+      return
+    }
+    await loadReplayRange(ts - 5 * 60 * 1000, ts + 25 * 60 * 1000)
   }
 
   async function jumpToSpawn (sp: ReplayEntityMeta) {
@@ -1652,6 +1701,41 @@ export default function MapScreen (props: { active: boolean }) {
                       </button>
                     )}
                   </For>
+                  <button
+                    type="button"
+                    class="map-area-mode"
+                    disabled={replayBusy()}
+                    title="Step backward to earlier recorded window"
+                    onClick={() => void shiftReplayWindow(-1)}
+                  >
+                    ← Earlier
+                  </button>
+                  <button
+                    type="button"
+                    class="map-area-mode"
+                    disabled={replayBusy() || !replayData()}
+                    title="Step forward to later recorded window"
+                    onClick={() => void shiftReplayWindow(1)}
+                  >
+                    Later →
+                  </button>
+                </div>
+                <div class="map-area-modes">
+                  <input
+                    type="datetime-local"
+                    class="map-coord-input"
+                    aria-label="Jump replay to date and time"
+                    value={replayJumpAt()}
+                    onInput={(e) => setReplayJumpAt(e.currentTarget.value)}
+                  />
+                  <button
+                    type="button"
+                    class="map-area-mode"
+                    disabled={replayBusy() || !replayJumpAt()}
+                    onClick={() => void jumpReplayToInput()}
+                  >
+                    Go
+                  </button>
                 </div>
                 <Show when={replayData() && replayData()!.frames.length > 0}>
                   <div class="map-replay-scrubber">

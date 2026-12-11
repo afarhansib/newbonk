@@ -1,4 +1,4 @@
-import { createEffect, onMount, Show, type ParentProps } from 'solid-js'
+import { createEffect, createSignal, For, onMount, Show, type ParentProps } from 'solid-js'
 import { useLocation, useNavigate } from '@solidjs/router'
 import '@material/web/button/filled-button.js'
 import '@material/web/button/filled-tonal-button.js'
@@ -15,14 +15,29 @@ import '@material/web/textfield/outlined-text-field.js'
 import { syncChat } from './chat-feed'
 import LockScreen from './components/LockScreen'
 import NavIcon from './components/NavIcon'
-import NavigationBar from './components/NavigationBar'
+import NavigationBar, { type BarDestination } from './components/NavigationBar'
 import NavigationRail from './components/NavigationRail'
 import { DESTINATIONS, MAIN, pathFor, screenFromPath, type Screen } from './routes'
 import { activeBot, lockError, state, unlock, unlocked } from './store'
 
+const MOBILE_PRIMARY: BarDestination[] = [
+  { id: 'status', label: 'Status', icon: 'status' },
+  { id: 'map', label: 'Map', icon: 'map' },
+  { id: 'chat', label: 'Chat', icon: 'chat' },
+  { id: 'more', label: 'More', icon: 'more' }
+]
+
+const MOBILE_MORE_ITEMS: Array<{ id: Screen; label: string; icon: 'trades' | 'skins' | 'fleet' | 'settings' }> = [
+  { id: 'trades', label: 'Trades', icon: 'trades' },
+  { id: 'skins', label: 'Skins', icon: 'skins' },
+  { id: 'fleet', label: 'Fleet', icon: 'fleet' },
+  { id: 'settings', label: 'Settings', icon: 'settings' }
+]
+
 export default function App (props: ParentProps) {
   const location = useLocation()
   const navigate = useNavigate()
+  const [moreOpen, setMoreOpen] = createSignal(false)
 
   onMount(() => { void unlock() })
   createEffect(() => syncChat(state()))
@@ -30,6 +45,7 @@ export default function App (props: ParentProps) {
   const screen = () => screenFromPath(location.pathname) || 'status'
 
   function go (name: Screen) {
+    setMoreOpen(false)
     navigate(pathFor(name))
   }
 
@@ -52,6 +68,12 @@ export default function App (props: ParentProps) {
   const navActive = () => {
     const current = screen()
     return MAIN.includes(current as Exclude<Screen, 'settings'>) ? current : null
+  }
+
+  const mobileActive = () => {
+    const current = screen()
+    if (current === 'status' || current === 'map' || current === 'chat') return current
+    return 'more'
   }
 
   return (
@@ -87,10 +109,34 @@ export default function App (props: ParentProps) {
           </main>
         </div>
         <NavigationBar
-          destinations={DESTINATIONS}
-          activeId={navActive()}
-          onSelect={(id) => go(id as Screen)}
+          destinations={MOBILE_PRIMARY}
+          activeId={moreOpen() ? 'more' : mobileActive()}
+          onSelect={(id) => {
+            if (id === 'more') setMoreOpen(!moreOpen())
+            else go(id as Screen)
+          }}
         />
+        <Show when={moreOpen()}>
+          <div class="mobile-more-backdrop" onClick={() => setMoreOpen(false)}>
+            <div class="mobile-more-sheet" onClick={(e) => e.stopPropagation()}>
+              <div class="mobile-more-handle" />
+              <div class="mobile-more-grid">
+                <For each={MOBILE_MORE_ITEMS}>
+                  {(item) => (
+                    <button
+                      type="button"
+                      class={screen() === item.id ? 'mobile-more-btn active' : 'mobile-more-btn'}
+                      onClick={() => go(item.id)}
+                    >
+                      <NavIcon name={item.icon} filled={screen() === item.id} />
+                      <span>{item.label}</span>
+                    </button>
+                  )}
+                </For>
+              </div>
+            </div>
+          </div>
+        </Show>
       </div>
     </Show>
   )

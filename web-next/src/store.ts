@@ -1,5 +1,6 @@
 import { createSignal } from 'solid-js'
 import { api, authQuery, readBotId, readToken, rememberBotId, rememberToken } from './api'
+import { resetChat } from './chat-feed'
 import type { ChatLine, DashState } from './types'
 
 const [token, setToken] = createSignal(readToken())
@@ -19,6 +20,7 @@ export async function selectBot (id: string) {
   const next = id || 'main'
   rememberBotId(next)
   setActiveBot(next)
+  resetChat()
   try {
     const snap = await api<DashState>(token(), '/api/state')
     setState(snap)
@@ -67,7 +69,8 @@ export async function unlock (next = token()) {
     }
     if (!res.ok) throw new Error('status ' + res.status)
     rememberToken(next)
-    const primarySnap = await res.json()
+    const primarySnap = (await res.json()) as DashState
+    resetChat()
     setUnlocked(true)
     if (activeBot() !== 'main') {
       try {
@@ -78,6 +81,21 @@ export async function unlock (next = token()) {
         setActiveBot('main')
         setState(primarySnap)
       }
+    } else if (primarySnap.status !== 'online') {
+      // Main bot is offline — check if another fleet bot is online and auto-select it
+      let picked = false
+      try {
+        const fleet = await api<{ bots?: Array<{ id: string; status?: string; running?: boolean }> }>(next, '/api/fleet')
+        const online = (fleet?.bots || []).find((b) => b.id && b.id !== 'main' && (b.status === 'online' || b.running))
+        if (online) {
+          rememberBotId(online.id)
+          setActiveBot(online.id)
+          const workerSnap = await api<DashState>(next, '/api/state')
+          setState(workerSnap)
+          picked = true
+        }
+      } catch { /* fall back to main */ }
+      if (!picked) setState(primarySnap)
     } else {
       setState(primarySnap)
     }
