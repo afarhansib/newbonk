@@ -783,6 +783,53 @@ md-list {
   margin: 0; color: #fff; font-family: Habbo, monospace; font-size: 32px; line-height: 32px;
   text-shadow: 1px 1px 0 #111, -1px 0 0 #111, 1px 0 0 #111, 0 -1px 0 #111, 0 1px 0 #111;
 }
+.map-pov-crosshair {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  top: 50%;
+  width: 18px;
+  height: 18px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.map-pov-crosshair::before,
+.map-pov-crosshair::after {
+  content: '';
+  position: absolute;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 0 2px rgba(0, 0, 0, 0.85);
+}
+.map-pov-crosshair::before {
+  left: 8px;
+  top: 0;
+  width: 2px;
+  height: 18px;
+}
+.map-pov-crosshair::after {
+  left: 0;
+  top: 8px;
+  width: 18px;
+  height: 2px;
+}
+.map-pov-hint {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  top: 12px;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--md-sys-color-surface-container) 88%, transparent);
+  color: var(--md-sys-color-on-surface);
+  font-size: 12px;
+  white-space: nowrap;
+  max-width: calc(100% - 140px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
 .map-left-panels {
   position: absolute;
   z-index: 2;

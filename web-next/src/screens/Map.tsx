@@ -243,6 +243,7 @@ export default function MapScreen (props: { active: boolean }) {
   const [entityFilters, setEntityFilters] = createSignal(loadEntityFilters())
   const [tracerFilters, setTracerFilters] = createSignal<TracerFilters>(loadTracerFilters())
   const [povMode, setPovMode] = createSignal(false)
+  const [povLocked, setPovLocked] = createSignal(false)
   const [orthoMode, setOrthoMode] = createSignal(sessionStorage.getItem(ORTHO_KEY) === '1')
   const [sectionSize, setSectionSize] = createSignal<SectionSize>(loadSectionSize())
   const [show3dPanel, setShow3dPanel] = createSignal(sessionStorage.getItem(PANEL3D_KEY) === '1')
@@ -413,6 +414,14 @@ export default function MapScreen (props: { active: boolean }) {
     map3d.onHoverChange(setHover3d)
     map3d.onLoadingChange(setLoading3d)
     map3d.onBlockClick(handle3dClick)
+    map3d.onPointerLockChange(setPovLocked)
+    map3d.onPovLook((yaw, pitch) => {
+      void postJson('/api/action', { action: 'look', yaw, pitch }).catch(() => {})
+    })
+    map3d.onPovAction((button) => {
+      if (button === 2) void postAction({ action: 'throw_trident' })
+      else if (button === 0) void postAction({ action: 'swing' })
+    })
     map3d.setCullFaces(cullFaces())
     map3d.setShowGlass(showGlass())
     map3d.setShowWater(showWater())
@@ -512,6 +521,55 @@ export default function MapScreen (props: { active: boolean }) {
 
   createEffect(() => {
     map3d?.setPovMode(povMode())
+  })
+
+  createEffect(() => {
+    if (!povLocked() || !povMode() || mode() !== '3d') return
+    const held = new Set<string>()
+    let moveTick: number | undefined
+
+    const sendMove = () => {
+      const forward = (held.has('KeyW') ? 1 : 0) - (held.has('KeyS') ? 1 : 0)
+      const strafe = (held.has('KeyA') ? 1 : 0) - (held.has('KeyD') ? 1 : 0)
+      if (forward || strafe) {
+        void postJson('/api/action', { action: 'move', strafe, forward, ms: 320 }).catch(() => {})
+      }
+    }
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'KeyW' || e.code === 'KeyA' || e.code === 'KeyS' || e.code === 'KeyD') {
+        e.preventDefault()
+        if (!held.has(e.code)) {
+          held.add(e.code)
+          sendMove()
+          if (moveTick === undefined) moveTick = window.setInterval(sendMove, 200)
+        }
+      } else if (e.code === 'Space') {
+        e.preventDefault()
+        void postAction({ action: 'jump' })
+      } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+        e.preventDefault()
+        void postAction({ action: 'sneak' })
+      }
+    }
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (held.delete(e.code) && held.size === 0) {
+        if (moveTick !== undefined) {
+          clearInterval(moveTick)
+          moveTick = undefined
+        }
+        void postJson('/api/action', { action: 'stop' }).catch(() => {})
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keyup', onKeyUp)
+    onCleanup(() => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
+      if (moveTick !== undefined) clearInterval(moveTick)
+    })
   })
 
   createEffect(() => {
@@ -1385,6 +1443,20 @@ export default function MapScreen (props: { active: boolean }) {
                     onClick={() => postAction({ action: 'eat' })}
                   >
                     Eat
+                  </button>
+                  <button
+                    type="button"
+                    class="map-area-mode"
+                    onClick={() => postAction({ action: 'equip_armor' })}
+                  >
+                    Armor
+                  </button>
+                  <button
+                    type="button"
+                    class="map-area-mode"
+                    onClick={() => postAction({ action: 'throw_trident' })}
+                  >
+                    Throw Trident
                   </button>
                   <button
                     type="button"
@@ -2351,6 +2423,14 @@ export default function MapScreen (props: { active: boolean }) {
             </form>
             {error() && <p class="error">{error()}</p>}
           </div>
+        </Show>
+        <Show when={mode() === '3d' && povMode()}>
+          <div class="map-pov-crosshair" aria-hidden="true" />
+          <p class="map-pov-hint">
+            {povLocked()
+              ? 'FPS Locked · WASD move · Space jump · L-Click swing · R-Click throw trident · Esc unlock'
+              : 'POV Mode · Click map to lock cursor (or drag to look around)'}
+          </p>
         </Show>
         <p class="map-chip">{chip()}</p>
       </div>

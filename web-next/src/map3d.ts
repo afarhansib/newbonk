@@ -339,6 +339,14 @@ export class WorldMap3D {
   private entityFilters: EntityFilters = { hostile: true, aquatic: true, passive: true, item: true, other: true }
   private tracerFilters: TracerFilters = { player: false, hostile: false, aquatic: false, passive: false, item: false, other: false }
   private povMode = false
+  private povYaw = 0
+  private povPitch = 0
+  private povLocalUntil = 0
+  private povLastSend = 0
+  private pointerLocked = false
+  private povLookCb: ((yaw: number, pitch: number) => void) | null = null
+  private povActionCb: ((button: number) => void) | null = null
+  private pointerLockCb: ((locked: boolean) => void) | null = null
   private sectionSize: SectionSize = 32
   private sectionPlaceKey = ''
   private sectionRev = -1
@@ -527,12 +535,17 @@ export class WorldMap3D {
     this.stage.addEventListener('pointerleave', this.onLeave)
     this.stage.addEventListener('contextmenu', this.onContextMenu)
     this.stage.addEventListener('wheel', this.onWheel, { passive: false })
+    document.addEventListener('pointerlockchange', this.onPointerLockChangeEvent)
+    document.addEventListener('mousemove', this.onLockedMouseMove)
   }
 
   stop () {
     cancelAnimationFrame(this.frameId)
     clearTimeout(this.placeTimer)
     clearTimeout(this.revTimer)
+    this.exitPointerLock()
+    document.removeEventListener('pointerlockchange', this.onPointerLockChangeEvent)
+    document.removeEventListener('mousemove', this.onLockedMouseMove)
     this.worker.terminate()
     this.stage.removeEventListener('pointerdown', this.onDown)
     this.stage.removeEventListener('pointermove', this.onMove)
@@ -600,6 +613,31 @@ export class WorldMap3D {
 
   onLoadingChange (cb: (loading: boolean) => void) {
     this.loadingCb = cb
+  }
+
+  onPovLook (cb: (yaw: number, pitch: number) => void) {
+    this.povLookCb = cb
+  }
+
+  onPovAction (cb: (button: number) => void) {
+    this.povActionCb = cb
+  }
+
+  onPointerLockChange (cb: (locked: boolean) => void) {
+    this.pointerLockCb = cb
+  }
+
+  requestPointerLock () {
+    if (!this.povMode) return
+    try {
+      this.canvas.requestPointerLock?.()
+    } catch { /* ignore */ }
+  }
+
+  exitPointerLock () {
+    if (document.pointerLockElement === this.canvas) {
+      try { document.exitPointerLock?.() } catch { /* ignore */ }
+    }
   }
 
   zoomIn () { this.setDistance(this.distance / 1.25) }
@@ -767,6 +805,16 @@ export class WorldMap3D {
   setPovMode (enabled: boolean) {
     if (this.povMode === enabled) return
     this.povMode = enabled
+    if (enabled) {
+      const self = this.live()?.self
+      if (self) {
+        this.povYaw = self.yaw
+        this.povPitch = self.pitch
+      }
+      this.povLocalUntil = 0
+    } else {
+      this.exitPointerLock()
+    }
     this.markerSig = ''
     this.dirty = true
   }
@@ -845,7 +893,14 @@ export class WorldMap3D {
   private updateCamera () {
     const self = this.live()?.self
     if (this.povMode && self) {
-      const dir = lookDirection(self.yaw, self.pitch)
+      const useLocal = Date.now() < this.povLocalUntil
+      const yaw = useLocal ? this.povYaw : self.yaw
+      const pitch = useLocal ? this.povPitch : self.pitch
+      if (!useLocal) {
+        this.povYaw = self.yaw
+        this.povPitch = self.pitch
+      }
+      const dir = lookDirection(yaw, pitch)
       this.camera.position.set(self.x, self.y, self.z)
       this.camera.lookAt(self.x + dir.x, self.y + dir.y, self.z + dir.z)
       return
@@ -875,6 +930,31 @@ export class WorldMap3D {
     }
   }
 
+  private onPointerLockChangeEvent = () => {
+    this.pointerLocked = document.pointerLockElement === this.canvas
+    this.pointerLockCb?.(this.pointerLocked)
+    this.dirty = true
+  }
+
+  private applyPovDelta (dx: number, dy: number) {
+    if (!this.povMode) return
+    const sens = 0.16
+    this.povYaw = ((this.povYaw + dx * sens) % 360 + 540) % 360 - 180
+    this.povPitch = Math.max(-89, Math.min(89, this.povPitch + dy * sens))
+    this.povLocalUntil = Date.now() + 900
+    this.dirty = true
+    const now = Date.now()
+    if (now - this.povLastSend >= 80) {
+      this.povLastSend = now
+      this.povLookCb?.(this.povYaw, this.povPitch)
+    }
+  }
+
+  private onLockedMouseMove = (event: MouseEvent) => {
+    if (!this.pointerLocked || !this.povMode || !this.active()) return
+    this.applyPovDelta(event.movementX || 0, event.movementY || 0)
+  }
+
   private onContextMenu = (event: MouseEvent) => {
     if (this.active()) event.preventDefault()
   }
@@ -882,6 +962,14 @@ export class WorldMap3D {
   private onDown = (event: PointerEvent) => {
     if (!this.active()) return
     if ((event.target as Element).closest?.('.map-tools, .map-chat, .map-left-panels, button, input, form')) return
+    if (this.povMode && this.pointerLocked) {
+      this.povActionCb?.(event.button)
+      return
+    }
+    if (this.povMode && event.pointerType === 'mouse' && event.button === 0) {
+      this.requestPointerLock()
+      return
+    }
     this.stage.setPointerCapture(event.pointerId)
     this.pointers.set(event.pointerId, {
       x: event.clientX,
@@ -926,7 +1014,9 @@ export class WorldMap3D {
       const dy = next.y - previous.y
       if (previous.button === 2 || previous.shift) {
         this.panByPixels(dx, dy)
-      } else if (!this.povMode) {
+      } else if (this.povMode) {
+        this.applyPovDelta(dx, dy)
+      } else {
         this.yaw -= dx * 0.008
         const minPitch = this.orthoMode ? -1.48 : -0.55
         const maxPitch = this.orthoMode ? 1.55 : 1.42
