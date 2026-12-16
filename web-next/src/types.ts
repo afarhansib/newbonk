@@ -204,8 +204,13 @@ export interface DashState {
     autoWalkHome?: boolean
     autoSleep?: boolean
     autoEat?: boolean
+    autoFlush?: boolean
+    flushStaleSec?: number
+    flushMinMobs?: number
+    flushCooldownMin?: number
     home?: SavedPoint | null
     bed?: SavedPoint | null
+    flushPoint?: SavedPoint | null
   }
   chat: ChatLine[]
   control: { desired: string }

@@ -1584,9 +1584,11 @@ export class WorldMap3D {
     const pathSig = (state?.botAction?.path || []).map((p) => `${p.x},${p.y},${p.z}`).join(';')
     const home = state?.settings?.home
     const homeSig = home ? `${home.x},${home.y},${home.z}` : 'none'
+    const flushPt = state?.settings?.flushPoint
+    const flushSig = flushPt ? `${flushPt.x},${flushPt.y},${flushPt.z}` : 'none'
     const mine = state?.botAction?.mining
     const mineSig = mine ? `${mine.x},${mine.y},${mine.z}` : 'none'
-    const nextSig = `${replaySig}#${selfSig}#${playersSig}#${entitiesSig}#${pathSig}#${homeSig}#${mineSig}#${tracerSig}`
+    const nextSig = `${replaySig}#${selfSig}#${playersSig}#${entitiesSig}#${pathSig}#${homeSig}#${flushSig}#${mineSig}#${tracerSig}`
     if (nextSig === this.markerSig) return
     this.markerSig = nextSig
 
@@ -1682,6 +1684,14 @@ export class WorldMap3D {
       beam.position.set(home.x + 0.5, home.y + 2.25, home.z + 0.5)
       this.pathGroup.add(beam)
       this.addLabelSprite(beam, 'Home', 0.6, '#ffd54f')
+    }
+
+    if (flushPt && flushPt.dimension === (state.dimension || 'overworld')) {
+      const beam = new THREE.Mesh(this.unitBox, this.basicMat(0x4dd0e1, 0.45))
+      beam.scale.set(0.18, 4.5, 0.18)
+      beam.position.set(flushPt.x + 0.5, flushPt.y + 2.25, flushPt.z + 0.5)
+      this.pathGroup.add(beam)
+      this.addLabelSprite(beam, 'Flush', 0.6, '#80deea')
     }
 
     if (state.self && (this.tracerFilters.player || anyEntTracer)) {

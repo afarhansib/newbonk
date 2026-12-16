@@ -112,10 +112,21 @@ export default function SettingsScreen () {
     }
   }
 
-  async function patchBehavior (key: 'quietCommands' | 'antiAfk' | 'autoWalkHome' | 'autoSleep' | 'autoEat', value: boolean) {
+  async function patchBehavior (key: 'quietCommands' | 'antiAfk' | 'autoWalkHome' | 'autoSleep' | 'autoEat' | 'autoFlush', value: boolean) {
     setError('')
     try {
       await postJson('/api/settings', { action: 'patch', [key]: value })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'The setting did not save')
+    }
+  }
+
+  async function patchFlushNum (key: 'flushStaleSec' | 'flushMinMobs' | 'flushCooldownMin', raw: string) {
+    const n = Math.round(Number(raw))
+    if (!Number.isFinite(n) || n <= 0) return
+    setError('')
+    try {
+      await postJson('/api/settings', { action: 'patch', [key]: n })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'The setting did not save')
     }
@@ -404,6 +415,74 @@ export default function SettingsScreen () {
             }}
           />
         </label>
+        <label class="setting-toggle">
+          <span>
+            <strong>Auto-flush stale mobs</strong>
+            <span class="muted">
+              Walk from Home → Flush Point → Home to despawn stuck hostile cap-hogs when the farm stalls.
+              {state()?.settings?.home
+                ? ` Home: ${state()!.settings.home!.x}, ${state()!.settings.home!.y}, ${state()!.settings.home!.z} (${state()!.settings.home!.dimension}).`
+                : ' Home: not set.'}
+              {state()?.settings?.flushPoint
+                ? ` Flush: ${state()!.settings.flushPoint!.x}, ${state()!.settings.flushPoint!.y}, ${state()!.settings.flushPoint!.z} (${state()!.settings.flushPoint!.dimension}).`
+                : ' Flush: not set.'}
+            </span>
+          </span>
+          <md-switch
+            selected={Boolean(state()?.settings?.autoFlush)}
+            aria-label="Auto-flush stale mobs"
+            onChange={(event) => {
+              const target = event.currentTarget as HTMLElement & { selected: boolean }
+              void patchBehavior('autoFlush', Boolean(target.selected))
+            }}
+          />
+        </label>
+        <div class="map-area-modes" style={{ 'margin-top': '8px', 'align-items': 'center' }}>
+          <label class="muted" style={{ display: 'inline-flex', 'align-items': 'center', gap: '6px', 'font-size': '12px' }}>
+            Stale (s)
+            <input
+              type="number"
+              min="15"
+              max="3600"
+              class="map-coord-input"
+              style={{ width: '68px' }}
+              value={state()?.settings?.flushStaleSec ?? 90}
+              onChange={(e) => void patchFlushNum('flushStaleSec', e.currentTarget.value)}
+            />
+          </label>
+          <label class="muted" style={{ display: 'inline-flex', 'align-items': 'center', gap: '6px', 'font-size': '12px' }}>
+            Min mobs
+            <input
+              type="number"
+              min="1"
+              max="16"
+              class="map-coord-input"
+              style={{ width: '56px' }}
+              value={state()?.settings?.flushMinMobs ?? 2}
+              onChange={(e) => void patchFlushNum('flushMinMobs', e.currentTarget.value)}
+            />
+          </label>
+          <label class="muted" style={{ display: 'inline-flex', 'align-items': 'center', gap: '6px', 'font-size': '12px' }}>
+            Cooldown (m)
+            <input
+              type="number"
+              min="1"
+              max="120"
+              class="map-coord-input"
+              style={{ width: '56px' }}
+              value={state()?.settings?.flushCooldownMin ?? 5}
+              onChange={(e) => void patchFlushNum('flushCooldownMin', e.currentTarget.value)}
+            />
+          </label>
+          <Show when={state()?.settings?.flushPoint}>
+            <md-filled-tonal-button
+              type="button"
+              onClick={() => void postJson('/api/action', { action: 'clear_flush' })}
+            >
+              Clear Flush
+            </md-filled-tonal-button>
+          </Show>
+        </div>
       </md-filled-card>
 
       <md-filled-card class="card">

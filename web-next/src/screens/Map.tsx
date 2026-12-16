@@ -1433,6 +1433,21 @@ export default function MapScreen (props: { active: boolean }) {
                   <button
                     type="button"
                     class="map-area-mode"
+                    onClick={() => postAction({ action: 'save_flush' })}
+                  >
+                    Set Flush
+                  </button>
+                  <button
+                    type="button"
+                    class="map-area-mode"
+                    disabled={!state()?.settings?.home || !state()?.settings?.flushPoint}
+                    onClick={() => postAction({ action: 'flush_now' })}
+                  >
+                    Flush Now
+                  </button>
+                  <button
+                    type="button"
+                    class="map-area-mode"
                     onClick={() => postAction({ action: 'tap_bed' })}
                   >
                     Bed
