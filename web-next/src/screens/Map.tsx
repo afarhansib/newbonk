@@ -1,6 +1,8 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from 'solid-js'
+import { useSearchParams } from '@solidjs/router'
 import { api } from '../api'
 import ChatRow from '../components/ChatRow'
+import DateTimeRangePicker from '../components/DateTimeRangePicker'
 import NavIcon, { type IconName } from '../components/NavIcon'
 import { chatTail } from '../chat-feed'
 import { submitFormOnEnter } from '../form-enter'
@@ -16,6 +18,7 @@ import {
 import {
   despawnRadiusForSim,
   type EntityFilters,
+  type HotspotPin3D,
   type HoverInfo3D,
   type ReplayOverlay3D,
   type ReplayTrail3D,
@@ -58,8 +61,33 @@ const REPLAY_PANEL_KEY = 'newbonk-map-3d-replay'
 
 function formatClock (ms: number): string {
   const d = new Date(ms)
+  const now = new Date()
   const pad = (n: number) => String(n).padStart(2, '0')
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+  const hms = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate()
+  if (sameDay) return hms
+  const mon = d.toLocaleString(undefined, { month: 'short' })
+  return `${mon} ${d.getDate()} ${hms}`
+}
+
+function formatFullRange (fromMs: number, toMs: number): string {
+  const a = new Date(fromMs)
+  const b = new Date(toMs)
+  if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime())) return '—'
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const monA = a.toLocaleString(undefined, { month: 'short' })
+  const monB = b.toLocaleString(undefined, { month: 'short' })
+  const hmA = `${pad(a.getHours())}:${pad(a.getMinutes())}`
+  const hmB = `${pad(b.getHours())}:${pad(b.getMinutes())}`
+  const sameDay =
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  if (sameDay) return `${monA} ${a.getDate()}, ${hmA} – ${hmB}`
+  return `${monA} ${a.getDate()} ${hmA} – ${monB} ${b.getDate()} ${hmB}`
 }
 
 function formatBytes (bytes: number): string {
@@ -223,6 +251,7 @@ export default function MapScreen (props: { active: boolean }) {
   let canvas3d: HTMLCanvasElement | undefined
   let map: WorldMap | undefined
   let map3d: WorldMap3D | undefined
+  const [searchParams, setSearchParams] = useSearchParams()
   const [mode, setMode] = createSignal<MapMode>(loadMode())
   const [showSim, setShowSim] = createSignal(sessionStorage.getItem(SIM_KEY) === '1')
   const [showChat, setShowChat] = createSignal(sessionStorage.getItem(CHAT_KEY) === '1')
@@ -251,16 +280,58 @@ export default function MapScreen (props: { active: boolean }) {
   const [showReplayPanel, setShowReplayPanel] = createSignal(sessionStorage.getItem(REPLAY_PANEL_KEY) === '1')
   const [replayStatus, setReplayStatus] = createSignal<ReplayStatus | null>(null)
   const [replaySpawns, setReplaySpawns] = createSignal<ReplayEntityMeta[]>([])
+  const [replaySpawnsTotal, setReplaySpawnsTotal] = createSignal(0)
+  const [replaySpawnsHasMore, setReplaySpawnsHasMore] = createSignal(false)
+  const [replaySpawnsBusy, setReplaySpawnsBusy] = createSignal(false)
+  const [replayByMob, setReplayByMob] = createSignal<Array<{ name: string; type: string; category: string; count: number }>>([])
+  const [replayHistogram, setReplayHistogram] = createSignal<number[]>([])
+  const [replayOverview, setReplayOverview] = createSignal<{
+    oldestT: number | null
+    newestT: number | null
+    bins: Array<{ t0: number; t1: number; spawns: number; deaths: number; hasFrames: boolean }>
+  } | null>(null)
+  const [replayDockHover, setReplayDockHover] = createSignal<{ pct: number; t: number; count: number } | null>(null)
   const [replaySpawnFilter, setReplaySpawnFilter] = createSignal<'hostile' | ''>('hostile')
+  const [replaySpawnSearch, setReplaySpawnSearch] = createSignal('')
+  const [replaySpawnOrder, setReplaySpawnOrder] = createSignal<'desc' | 'asc'>('desc')
+  const [replayNearPlayhead, setReplayNearPlayhead] = createSignal(false)
+  const [replaySettingsOpen, setReplaySettingsOpen] = createSignal(false)
+  const [replayJumpOpen, setReplayJumpOpen] = createSignal(false)
+  const [replayCollapsed, setReplayCollapsed] = createSignal(false)
+  const [confirmClearReplay, setConfirmClearReplay] = createSignal(false)
+  const [selectedSpawnEid, setSelectedSpawnEid] = createSignal<number | null>(null)
+  const [replaySpawnsView, setReplaySpawnsView] = createSignal<'minutes' | 'flat'>('minutes')
+  const [replayTimeline, setReplayTimeline] = createSignal<{
+    from: number
+    to: number
+    bucketMs: number
+    total: number
+    stallBuckets: number
+    buckets: Array<{
+      t0: number
+      t1: number
+      count: number
+      maxAgeMs: number
+      deaths: number
+      mobs: Array<{ name: string; count: number }>
+    }>
+  } | null>(null)
+  const [expandedBucketT0, setExpandedBucketT0] = createSignal<number | null>(null)
+  const [expandedBucketSpawns, setExpandedBucketSpawns] = createSignal<ReplayEntityMeta[]>([])
+  const [expandedBucketBusy, setExpandedBucketBusy] = createSignal(false)
+  const [analyzeUseWindow, setAnalyzeUseWindow] = createSignal(false)
+  const [showHotspotHeatmap, setShowHotspotHeatmap] = createSignal(false)
+  let spawnSearchTimer: number | null = null
   const [replayData, setReplayData] = createSignal<ReplayRangePayload | null>(null)
   const [replayFrameIdx, setReplayFrameIdx] = createSignal(0)
+  const [replayFrameAlpha, setReplayFrameAlpha] = createSignal(0)
   const [replayPlaying, setReplayPlaying] = createSignal(false)
   const [replaySpeed, setReplaySpeed] = createSignal<0.5 | 1 | 2 | 4>(1)
   const [replayTrails, setReplayTrails] = createSignal(true)
   const [replayBusy, setReplayBusy] = createSignal(false)
   const [replayError, setReplayError] = createSignal('')
-  const [replayJumpAt, setReplayJumpAt] = createSignal('')
-  const [replayTab, setReplayTab] = createSignal<'spawns' | 'hogs' | 'hotspots'>('spawns')
+  const [replayTab, setReplayTab] = createSignal<'insights' | 'spawns' | 'hogs' | 'hotspots'>('insights')
+  const [copiedReplayKey, setCopiedReplayKey] = createSignal<string | null>(null)
   const [analyzeHours, setAnalyzeHours] = createSignal<1 | 6 | 24 | 168>(6)
   const [analyzeMinAge, setAnalyzeMinAge] = createSignal<30 | 120 | 600>(30)
   const [analyzeData, setAnalyzeData] = createSignal<ReplayAnalyzePayload | null>(null)
@@ -586,10 +657,71 @@ export default function MapScreen (props: { active: boolean }) {
     onCleanup(() => clearInterval(id))
   })
 
+  function lerpAngleDeg (a: number, b: number, t: number) {
+    let diff = ((b - a + 540) % 360) - 180
+    if (diff < -180) diff += 360
+    return a + diff * t
+  }
+
+  const currentReplayEntities = createMemo<WorldEntity[]>(() => {
+    const data = replayData()
+    if (!data || mode() !== '3d' || !data.frames.length) return []
+    const idx = Math.max(0, Math.min(data.frames.length - 1, replayFrameIdx()))
+    const frame = data.frames[idx]
+    if (!frame) return []
+    const nextFrame = idx + 1 < data.frames.length ? data.frames[idx + 1] : null
+    const alpha = nextFrame ? Math.max(0, Math.min(1, replayFrameAlpha())) : 0
+    const nextByEid = alpha > 0.001 && nextFrame
+      ? new Map<number, [number, number, number, number]>(nextFrame.e.map(([eid, nx, ny, nz, nyaw]) => [eid, [nx, ny, nz, nyaw]]))
+      : null
+    const self = state()?.self
+    const out: WorldEntity[] = []
+    for (const [eid, x0, y0, z0, yaw0] of frame.e) {
+      const meta = data.entities[String(eid)]
+      if (!meta) continue
+      let x = x0
+      let y = y0
+      let z = z0
+      let yaw = yaw0
+      const nxt = nextByEid?.get(eid)
+      if (nxt) {
+        const jump = Math.hypot(nxt[0] - x0, nxt[1] - y0, nxt[2] - z0)
+        if (jump < 12) {
+          x = x0 + (nxt[0] - x0) * alpha
+          y = y0 + (nxt[1] - y0) * alpha
+          z = z0 + (nxt[2] - z0) * alpha
+          yaw = lerpAngleDeg(yaw0, nxt[3], alpha)
+        }
+      }
+      const isBot = (meta.category as string) === 'player' || meta.id === '__bot__'
+      out.push({
+        id: `r:${eid}`,
+        type: meta.type,
+        name: meta.name,
+        category: isBot ? 'other' : meta.category,
+        x,
+        y,
+        z,
+        yaw,
+        pitch: 0,
+        distance: self ? Math.hypot(x - self.x, y - self.y, z - self.z) : null,
+        nametag: meta.nametag || (isBot ? 'Bot' : undefined),
+        scale: meta.scale,
+        bbWidth: meta.bbWidth,
+        variant: meta.variant,
+        spawnedAt: { x: meta.spawnX, y: meta.spawnY, z: meta.spawnZ, t: meta.spawnT }
+      })
+    }
+    return out
+  })
+
   const liveInspected = createMemo(() => {
     const picked = inspectedEntity()
     if (!picked) return null
-    if (!picked.id.startsWith('r:')) {
+    if (picked.id.startsWith('r:')) {
+      const inFrame = currentReplayEntities().find((e) => e.id === picked.id)
+      if (inFrame) return inFrame
+    } else {
       const live = (state()?.entities || []).find((e) => e.id === picked.id)
       if (live) return live
     }
@@ -597,8 +729,17 @@ export default function MapScreen (props: { active: boolean }) {
   })
 
   createEffect(() => {
-    const ent = mode() === '3d' ? liveInspected() : null
-    map3d?.setSelectedEntityId(ent ? ent.id : null)
+    if (mode() !== '3d') {
+      map3d?.setSelectedEntityId(null)
+      return
+    }
+    const ent = liveInspected()
+    if (ent) {
+      map3d?.setSelectedEntityId(ent.id)
+      return
+    }
+    const selEid = replayData() ? selectedSpawnEid() : null
+    map3d?.setSelectedEntityId(selEid != null ? `r:${selEid}` : null)
   })
 
   createEffect(() => {
@@ -607,23 +748,50 @@ export default function MapScreen (props: { active: boolean }) {
   })
 
   createEffect(() => {
-    if (!replayPlaying()) return
+    if (!replayPlaying()) {
+      setReplayFrameAlpha(0)
+      return
+    }
     const data = replayData()
     if (!data || !data.frames.length) {
       setReplayPlaying(false)
       return
     }
-    const stepMs = Math.max(40, Math.round(250 / replaySpeed()))
-    const id = window.setInterval(() => {
-      setReplayFrameIdx((idx) => {
-        if (idx + 1 >= data.frames.length) {
-          setReplayPlaying(false)
-          return idx
-        }
-        return idx + 1
-      })
-    }, stepMs)
-    onCleanup(() => clearInterval(id))
+    let cancelled = false
+    let rafId = 0
+    let lastNow = performance.now()
+    let curIdx = Math.min(untrack(() => replayFrameIdx()), data.frames.length - 1)
+    let playMs = data.frames[curIdx]?.t ?? data.from
+
+    const step = (now: number) => {
+      if (cancelled || !untrack(() => replayPlaying())) return
+      const dt = Math.min(100, Math.max(0, now - lastNow))
+      lastNow = now
+      playMs += dt * untrack(() => replaySpeed())
+      const frames = data.frames
+      while (curIdx + 1 < frames.length && frames[curIdx + 1].t <= playMs) {
+        curIdx += 1
+      }
+      if (curIdx >= frames.length - 1) {
+        setReplayFrameIdx(frames.length - 1)
+        setReplayFrameAlpha(0)
+        setReplayPlaying(false)
+        return
+      }
+      const f0 = frames[curIdx].t
+      const f1 = frames[curIdx + 1].t
+      const span = Math.max(1, f1 - f0)
+      const alpha = Math.max(0, Math.min(1, (playMs - f0) / span))
+      if (curIdx !== untrack(() => replayFrameIdx())) setReplayFrameIdx(curIdx)
+      setReplayFrameAlpha(alpha)
+      if (!cancelled) rafId = window.requestAnimationFrame(step)
+    }
+
+    rafId = window.requestAnimationFrame(step)
+    onCleanup(() => {
+      cancelled = true
+      window.cancelAnimationFrame(rafId)
+    })
   })
 
   createEffect(() => {
@@ -639,38 +807,16 @@ export default function MapScreen (props: { active: boolean }) {
       return
     }
     const filters = entityFilters()
-    const self = state()?.self
-    const entities: WorldEntity[] = []
-    const activeEids = new Set<number>()
-    for (const [eid, x, y, z, yaw] of frame.e) {
-      const meta = data.entities[String(eid)]
-      if (!meta) continue
-      activeEids.add(eid)
-      entities.push({
-        id: `r:${eid}`,
-        type: meta.type,
-        name: meta.name,
-        category: meta.category,
-        x,
-        y,
-        z,
-        yaw,
-        pitch: 0,
-        distance: self ? Math.hypot(x - self.x, y - self.y, z - self.z) : null,
-        nametag: meta.nametag,
-        scale: meta.scale,
-        bbWidth: meta.bbWidth,
-        variant: meta.variant,
-        spawnedAt: { x: meta.spawnX, y: meta.spawnY, z: meta.spawnZ, t: meta.spawnT }
-      })
-    }
+    const entities = currentReplayEntities()
+    const activeEids = new Set<number>(frame.e.map(([eid]) => eid))
 
     let trails: ReplayTrail3D[] | undefined
     if (replayTrails()) {
       const trailMap = new Map<number, Array<[number, number, number]>>()
       for (const eid of activeEids) {
         const meta = data.entities[String(eid)]
-        if (!meta || !filters[meta.category]) continue
+        const isBot = meta && ((meta.category as string) === 'player' || meta.id === '__bot__')
+        if (!meta || (!isBot && !filters[meta.category])) continue
         trailMap.set(eid, [[meta.spawnX, meta.spawnY, meta.spawnZ]])
       }
       const startF = Math.max(0, idx - 240)
@@ -688,18 +834,21 @@ export default function MapScreen (props: { active: boolean }) {
       for (const [eid, pts] of trailMap.entries()) {
         const meta = data.entities[String(eid)]
         if (!meta) continue
-        const color = entityPalette({
-          id: String(eid),
-          type: meta.type,
-          name: meta.name,
-          category: meta.category,
-          x: meta.spawnX,
-          y: meta.spawnY,
-          z: meta.spawnZ,
-          yaw: 0,
-          pitch: 0,
-          distance: null
-        })
+        const isBot = (meta.category as string) === 'player' || meta.id === '__bot__'
+        const color = isBot
+          ? 0x64ffda
+          : entityPalette({
+              id: String(eid),
+              type: meta.type,
+              name: meta.name,
+              category: meta.category,
+              x: meta.spawnX,
+              y: meta.spawnY,
+              z: meta.spawnZ,
+              yaw: 0,
+              pitch: 0,
+              distance: null
+            })
         trails.push({
           color,
           spawn: [meta.spawnX, meta.spawnY, meta.spawnZ],
@@ -708,27 +857,219 @@ export default function MapScreen (props: { active: boolean }) {
       }
     }
 
+    const deathPins = (state()?.combat || [])
+      .filter((e) => e.kind === 'death' && e.t >= data.from && e.t <= data.to && e.x != null && e.y != null && e.z != null)
+      .slice(0, 6)
+      .map((e) => ({
+        x: e.x!,
+        y: e.y!,
+        z: e.z!,
+        label: `☠ ${e.nearestMob || e.cause || 'DIED'} (${formatClock(e.t)})`
+      }))
+
+    const alphaKey = Math.round(replayFrameAlpha() * 20)
     const overlay: ReplayOverlay3D = {
-      sig: `${data.from}:${data.to}:${idx}:${replayTrails() ? 1 : 0}:${JSON.stringify(filters)}`,
+      sig: `${data.from}:${data.to}:${idx}:${alphaKey}:${replayTrails() ? 1 : 0}:${deathPins.length}:${JSON.stringify(filters)}`,
       entities,
       trails,
-      anchor: data.anchor || null
+      anchor: data.anchor || null,
+      deathPins
     }
     map3d?.setReplayOverlay(overlay)
   })
 
+  createEffect(() => {
+    if (!showHotspotHeatmap() || mode() !== '3d') {
+      map3d?.setHotspotOverlay([])
+      return
+    }
+    const list = analyzeData()?.hotspots || []
+    if (!list.length) {
+      map3d?.setHotspotOverlay([])
+      return
+    }
+    const maxCount = list.reduce((m, h) => Math.max(m, h.count), 1)
+    const pins: HotspotPin3D[] = list.map((h) => ({
+      x: h.bx + 0.5,
+      y: h.by,
+      z: h.bz + 0.5,
+      count: h.count,
+      maxCount,
+      label: `×${h.count} ${h.mobs.split(',')[0] || ''}`.trim()
+    }))
+    map3d?.setHotspotOverlay(pins)
+  })
+
+  type SpawnsResponse = {
+    spawns: ReplayEntityMeta[]
+    total?: number
+    hasMore?: boolean
+    byMob?: Array<{ name: string; type: string; category: string; count: number }>
+    histogram?: number[]
+  }
+
+  function resolveSpawnBounds (override?: { from?: number; to?: number }) {
+    if (override?.from && override?.to) {
+      return { from: Math.round(override.from), to: Math.round(override.to) }
+    }
+    const cur = replayData()
+    if (cur) {
+      if (replayNearPlayhead() && cur.frames.length) {
+        const ft = cur.frames[Math.min(replayFrameIdx(), cur.frames.length - 1)]?.t || cur.from
+        return { from: Math.round(ft - 60_000), to: Math.round(ft + 60_000) }
+      }
+      return { from: Math.round(cur.from), to: Math.round(cur.to) }
+    }
+    return { from: 0, to: 0 }
+  }
+
+  function buildSpawnsUrl (opts: { from?: number; to?: number; offset?: number; limit?: number } = {}) {
+    const { from, to } = resolveSpawnBounds(opts)
+    const params = new URLSearchParams()
+    params.set('limit', String(opts.limit || 200))
+    if (opts.offset) params.set('offset', String(opts.offset))
+    if (from > 0) params.set('from', String(from))
+    if (to > 0) params.set('to', String(to))
+    const cat = replaySpawnFilter()
+    if (cat) params.set('category', cat)
+    const q = replaySpawnSearch().trim()
+    if (q) params.set('search', q)
+    params.set('order', replaySpawnOrder())
+    return `/api/replay/spawns?${params.toString()}`
+  }
+
+  function buildTimelineUrl (opts: { from?: number; to?: number } = {}) {
+    const { from, to } = resolveSpawnBounds(opts)
+    const params = new URLSearchParams()
+    if (from > 0) params.set('from', String(from))
+    if (to > 0) params.set('to', String(to))
+    const cat = replaySpawnFilter()
+    if (cat) params.set('category', cat)
+    const q = replaySpawnSearch().trim()
+    if (q) params.set('search', q)
+    return `/api/replay/timeline?${params.toString()}`
+  }
+
+  function buildAnalyzeUrl () {
+    const cat = replaySpawnFilter()
+    const cur = replayData()
+    if (analyzeUseWindow() && cur) {
+      return `/api/replay/analyze?from=${Math.round(cur.from)}&to=${Math.round(cur.to)}&minAgeSec=${analyzeMinAge()}&category=${cat}`
+    }
+    return `/api/replay/analyze?hours=${analyzeHours()}&minAgeSec=${analyzeMinAge()}&category=${cat}`
+  }
+
+  async function toggleTimelineBucket (t0: number, t1: number) {
+    if (expandedBucketT0() === t0) {
+      setExpandedBucketT0(null)
+      setExpandedBucketSpawns([])
+      return
+    }
+    setExpandedBucketT0(t0)
+    setExpandedBucketSpawns([])
+    setExpandedBucketBusy(true)
+    const cur = replayData()
+    if (cur && cur.frames.length && t0 >= cur.from && t0 <= cur.to) {
+      setReplayPlaying(false)
+      seekReplayToTime(t0)
+    }
+    try {
+      const res = await api<SpawnsResponse>(token(), buildSpawnsUrl({ from: t0, to: t1, limit: 500 }))
+      setExpandedBucketSpawns(res.spawns || [])
+    } catch {
+      setExpandedBucketSpawns([])
+    } finally {
+      setExpandedBucketBusy(false)
+    }
+  }
+
+  async function fetchReplaySpawns (opts: { append?: boolean; from?: number; to?: number } = {}) {
+    setReplaySpawnsBusy(true)
+    try {
+      const offset = opts.append ? replaySpawns().length : 0
+      const [res, tl] = await Promise.all([
+        api<SpawnsResponse>(token(), buildSpawnsUrl({
+          from: opts.from,
+          to: opts.to,
+          offset,
+          limit: 200
+        })),
+        opts.append
+          ? Promise.resolve(null)
+          : api<{
+              from: number
+              to: number
+              bucketMs: number
+              total: number
+              stallBuckets: number
+              buckets: Array<{ t0: number; t1: number; count: number; maxAgeMs: number; deaths: number; mobs: Array<{ name: string; count: number }> }>
+              byMob?: Array<{ name: string; type: string; category: string; count: number }>
+            }>(token(), buildTimelineUrl({ from: opts.from, to: opts.to }))
+      ])
+      const rows = res.spawns || []
+      const nextList = opts.append ? [...replaySpawns(), ...rows] : rows
+      setReplaySpawns(nextList)
+      const total = res.total ?? nextList.length
+      setReplaySpawnsTotal(total)
+      setReplaySpawnsHasMore(res.hasMore ?? (nextList.length < total))
+      if (Array.isArray(res.byMob)) setReplayByMob(res.byMob)
+      if (!opts.append && Array.isArray(res.histogram)) setReplayHistogram(res.histogram)
+      if (tl) {
+        setReplayTimeline(tl)
+        setExpandedBucketT0(null)
+        setExpandedBucketSpawns([])
+      }
+      if (analyzeUseWindow() && tl) {
+        const cat = replaySpawnFilter()
+        api<ReplayAnalyzePayload>(token(), `/api/replay/analyze?from=${Math.round(tl.from)}&to=${Math.round(tl.to)}&minAgeSec=${analyzeMinAge()}&category=${cat}`)
+          .then((an) => setAnalyzeData(an))
+          .catch(() => {})
+      }
+    } catch (err) {
+      setReplayError(err instanceof Error ? err.message : 'Could not load spawns')
+    } finally {
+      setReplaySpawnsBusy(false)
+    }
+  }
+
   async function refreshReplayMeta () {
     setReplayError('')
     try {
-      const cat = replaySpawnFilter()
-      const [st, sp, an] = await Promise.all([
+      const [st, sp, an, ov, tl] = await Promise.all([
         api<ReplayStatus>(token(), '/api/replay/status'),
-        api<{ spawns: ReplayEntityMeta[] }>(token(), `/api/replay/spawns?limit=80${cat ? `&category=${cat}` : ''}`),
-        api<ReplayAnalyzePayload>(token(), `/api/replay/analyze?hours=${analyzeHours()}&minAgeSec=${analyzeMinAge()}&category=${cat}`)
+        api<SpawnsResponse>(token(), buildSpawnsUrl({ limit: 200 })),
+        api<ReplayAnalyzePayload>(token(), buildAnalyzeUrl()),
+        api<{ oldestT: number | null; newestT: number | null; bins: Array<{ t0: number; t1: number; spawns: number; deaths: number; hasFrames: boolean }> }>(token(), '/api/replay/overview?bins=48'),
+        api<{
+          from: number
+          to: number
+          bucketMs: number
+          total: number
+          stallBuckets: number
+          buckets: Array<{ t0: number; t1: number; count: number; maxAgeMs: number; deaths: number; mobs: Array<{ name: string; count: number }> }>
+        }>(token(), buildTimelineUrl())
       ])
       setReplayStatus(st)
-      setReplaySpawns(sp.spawns || [])
+      const rows = sp.spawns || []
+      setReplaySpawns(rows)
+      const total = sp.total ?? rows.length
+      setReplaySpawnsTotal(total)
+      setReplaySpawnsHasMore(sp.hasMore ?? (rows.length < total))
+      if (Array.isArray(sp.byMob)) setReplayByMob(sp.byMob)
+      if (Array.isArray(sp.histogram)) setReplayHistogram(sp.histogram)
       setAnalyzeData(an)
+      if (ov && Array.isArray(ov.bins)) setReplayOverview(ov)
+      if (tl) {
+        setReplayTimeline(tl)
+        setExpandedBucketT0(null)
+        setExpandedBucketSpawns([])
+      }
+      if (analyzeUseWindow() && tl) {
+        const cat = replaySpawnFilter()
+        api<ReplayAnalyzePayload>(token(), `/api/replay/analyze?from=${Math.round(tl.from)}&to=${Math.round(tl.to)}&minAgeSec=${analyzeMinAge()}&category=${cat}`)
+          .then((an) => setAnalyzeData(an))
+          .catch(() => {})
+      }
     } catch (err) {
       setReplayError(err instanceof Error ? err.message : 'Could not load replay info')
     }
@@ -743,26 +1084,16 @@ export default function MapScreen (props: { active: boolean }) {
       setShowReplayPanel(true)
       sessionStorage.setItem(REPLAY_PANEL_KEY, '1')
     }
-    setReplayBusy(true)
-    setReplayError('')
-    setReplayPlaying(false)
-    try {
-      const from = t - 5000
-      const to = t + 55000
-      const payload = await api<ReplayRangePayload>(token(), `/api/replay?from=${from}&to=${to}`)
-      setReplayData(payload)
-      let best = 0
-      for (let i = 0; i < payload.frames.length; i++) {
-        if (payload.frames[i].t >= t) {
-          best = i
-          break
-        }
-      }
-      setReplayFrameIdx(best)
-    } catch (err) {
-      setReplayError(err instanceof Error ? err.message : 'Could not load replay around spawn')
-    } finally {
-      setReplayBusy(false)
+    const cur = replayData()
+    if (cur && cur.frames.length && t >= cur.from && t <= cur.to) {
+      setReplayPlaying(false)
+      seekReplayToTime(t)
+      return
+    }
+    await loadReplayRange(t - 15_000, t + 45_000, t, true)
+    if (mode() === '3d') {
+      setPovMode(false)
+      map3d?.focusPoint(x, y + 0.5, z)
     }
   }
 
@@ -803,16 +1134,59 @@ export default function MapScreen (props: { active: boolean }) {
     }
   }
 
-  async function loadReplayRange (from: number, to: number) {
+  async function loadReplayRange (from: number, to: number, seekTargetT?: number, autoPlay = false) {
     setReplayBusy(true)
     setReplayError('')
     setReplayPlaying(false)
     try {
-      const payload = await api<ReplayRangePayload>(token(), `/api/replay?from=${Math.round(from)}&to=${Math.round(to)}`)
+      const f = Math.round(from)
+      const t = Math.round(to)
+      const [payload, sp, tl] = await Promise.all([
+        api<ReplayRangePayload>(token(), `/api/replay?from=${f}&to=${t}`),
+        api<SpawnsResponse>(token(), buildSpawnsUrl({ from: f, to: t, limit: 200 })),
+        api<{
+          from: number
+          to: number
+          bucketMs: number
+          total: number
+          stallBuckets: number
+          buckets: Array<{ t0: number; t1: number; count: number; maxAgeMs: number; deaths: number; mobs: Array<{ name: string; count: number }> }>
+        }>(token(), buildTimelineUrl({ from: f, to: t }))
+      ])
       setReplayData(payload)
-      setReplayFrameIdx(0)
+      const rows = sp.spawns || []
+      setReplaySpawns(rows)
+      const total = sp.total ?? rows.length
+      setReplaySpawnsTotal(total)
+      setReplaySpawnsHasMore(sp.hasMore ?? (rows.length < total))
+      if (Array.isArray(sp.byMob)) setReplayByMob(sp.byMob)
+      if (Array.isArray(sp.histogram)) setReplayHistogram(sp.histogram)
+      if (tl) {
+        setReplayTimeline(tl)
+        setExpandedBucketT0(null)
+        setExpandedBucketSpawns([])
+      }
+      if (analyzeUseWindow() && tl) {
+        const cat = replaySpawnFilter()
+        api<ReplayAnalyzePayload>(token(), `/api/replay/analyze?from=${Math.round(tl.from)}&to=${Math.round(tl.to)}&minAgeSec=${analyzeMinAge()}&category=${cat}`)
+          .then((an) => setAnalyzeData(an))
+          .catch(() => {})
+      }
+      let targetIdx = 0
+      if (seekTargetT != null && payload.frames.length) {
+        let bestIdx = 0
+        let bestDiff = Infinity
+        for (let i = 0; i < payload.frames.length; i++) {
+          const diff = Math.abs(payload.frames[i].t - seekTargetT)
+          if (diff < bestDiff) { bestDiff = diff; bestIdx = i }
+        }
+        targetIdx = bestIdx
+      }
+      setReplayFrameIdx(targetIdx)
       if (!payload.frames.length) {
-        setReplayError('No recorded frames in that window.')
+        setReplayError(`No recorded frames between ${formatClock(f)} and ${formatClock(t)}.`)
+      } else if (autoPlay) {
+        setReplayPlaying(true)
       }
     } catch (err) {
       setReplayError(err instanceof Error ? err.message : 'Could not load replay')
@@ -820,6 +1194,262 @@ export default function MapScreen (props: { active: boolean }) {
       setReplayBusy(false)
     }
   }
+
+  async function jumpToCombatMoment (ts: number) {
+    if (!Number.isFinite(ts) || ts <= 0) return
+    if (mode() !== '3d') setMode('3d')
+    setShowReplayPanel(true)
+    sessionStorage.setItem(REPLAY_PANEL_KEY, '1')
+    try {
+      if (!replayStatus()) {
+        const st = await api<ReplayStatus>(token(), '/api/replay/status')
+        setReplayStatus(st)
+      }
+    } catch { /* ignore */ }
+    await loadReplayRange(ts - 2 * 60 * 1000, ts + 60 * 1000, ts - 5000, true)
+    const match = (state()?.combat || []).find((e) => Math.abs(e.t - ts) <= 1000 && e.x != null && e.y != null && e.z != null)
+    if (match && match.x != null && match.y != null && match.z != null) {
+      setPovMode(false)
+      map3d?.focusPoint(match.x, match.y, match.z)
+    }
+  }
+
+  createEffect(() => {
+    const raw = Array.isArray(searchParams.replayAt) ? searchParams.replayAt[0] : searchParams.replayAt
+    if (!raw) return
+    const ts = Number(raw)
+    setSearchParams({ replayAt: undefined }, { replace: true })
+    if (Number.isFinite(ts) && ts > 0) {
+      void jumpToCombatMoment(ts)
+    }
+  })
+
+  const replayDeaths = createMemo(() => {
+    return (state()?.combat || []).filter((e) => e.kind === 'death')
+  })
+
+  const replayWindowMarkers = createMemo(() => {
+    const data = replayData()
+    if (!data || !data.frames.length) return []
+    const span = Math.max(1, data.to - data.from)
+    return (state()?.combat || [])
+      .filter((e) => (e.kind === 'death' || e.kind === 'hurt') && e.t >= data.from && e.t <= data.to)
+      .slice(0, 40)
+      .map((e) => ({
+        ...e,
+        pct: Math.max(0, Math.min(100, ((e.t - data.from) / span) * 100))
+      }))
+  })
+
+  function seekReplayToTime (targetT: number) {
+    const data = replayData()
+    if (!data || !data.frames.length) return
+    let bestIdx = 0
+    let bestDiff = Infinity
+    for (let i = 0; i < data.frames.length; i++) {
+      const diff = Math.abs(data.frames[i].t - targetT)
+      if (diff < bestDiff) { bestDiff = diff; bestIdx = i }
+    }
+    setReplayFrameIdx(bestIdx)
+    if (replayNearPlayhead()) void fetchReplaySpawns()
+  }
+
+  function focusReplayBot () {
+    const bot = currentReplayEntities().find((e) => e.type === 'minecraft:player' || e.nametag === 'Bot')
+    if (bot) {
+      setPovMode(false)
+      map3d?.focusPoint(bot.x, bot.y + 1.0, bot.z)
+      return
+    }
+    const anchor = replayData()?.anchor
+    const dim = anchor?.dim || state()?.dimension || 'overworld'
+    const home = state()?.settings?.home
+    if (home && home.dimension === dim) {
+      setPovMode(false)
+      map3d?.focusPoint(home.x + 0.5, home.y + 1.0, home.z + 0.5)
+      return
+    }
+    const liveSelf = state()?.self
+    if (liveSelf && (state()?.dimension || 'overworld') === dim) {
+      setPovMode(false)
+      map3d?.focusPoint(liveSelf.x, liveSelf.y, liveSelf.z)
+      return
+    }
+    if (anchor) {
+      setPovMode(false)
+      map3d?.focusPoint(anchor.x, anchor.y, anchor.z)
+    }
+  }
+
+  function stepReplaySec (deltaSec: number) {
+    const data = replayData()
+    if (!data || !data.frames.length) return
+    const curT = data.frames[Math.min(replayFrameIdx(), data.frames.length - 1)]?.t || data.from
+    setReplayPlaying(false)
+    seekReplayToTime(curT + deltaSec * 1000)
+  }
+
+  function scheduleSpawnSearch (val: string) {
+    setReplaySpawnSearch(val)
+    if (spawnSearchTimer != null) window.clearTimeout(spawnSearchTimer)
+    spawnSearchTimer = window.setTimeout(() => {
+      spawnSearchTimer = null
+      void fetchReplaySpawns()
+    }, 220)
+  }
+
+  function toggleMobChip (name: string) {
+    const cur = replaySpawnSearch().trim().toLowerCase()
+    const next = cur === name.toLowerCase() ? '' : name
+    setReplaySpawnSearch(next)
+    void fetchReplaySpawns()
+  }
+
+  function copyReplayCoords (key: string, x: number, y: number, z: number, e: MouseEvent) {
+    e.stopPropagation()
+    const txt = `${Math.floor(x)} ${Math.floor(y)} ${Math.floor(z)}`
+    void navigator.clipboard?.writeText(txt).then(() => {
+      setCopiedReplayKey(key)
+      window.setTimeout(() => {
+        if (copiedReplayKey() === key) setCopiedReplayKey(null)
+      }, 1400)
+    }).catch(() => {})
+  }
+
+  const incidentCount = createMemo(() => {
+    const deaths = replayDeaths().length
+    const stalls = analyzeData()?.stalls?.length || 0
+    return deaths + stalls
+  })
+
+  function replayRatePerHour (count: number) {
+    const data = replayData()
+    if (!data) return null
+    const hrs = (data.to - data.from) / 3_600_000
+    if (hrs < 0.01) return null
+    return Math.round(count / hrs)
+  }
+
+  function groupSpawnBatch (raw: ReplayEntityMeta[]) {
+    const endFallback = replayData()?.to || Date.now()
+    const out: Array<{
+      key: string
+      rep: ReplayEntityMeta
+      count: number
+      maxLifeMs: number
+      anyAlive: boolean
+    }> = []
+    const indexByKey = new Map<string, number>()
+    for (const sp of raw) {
+      const sec = Math.floor(sp.spawnT / 1000)
+      const bx = Math.round(sp.spawnX)
+      const by = Math.round(sp.spawnY)
+      const bz = Math.round(sp.spawnZ)
+      const key = `${sp.name}|${sec}|${bx},${by},${bz}`
+      const lifeMs = (sp.endT != null ? sp.endT : endFallback) - sp.spawnT
+      const existingIdx = indexByKey.get(key)
+      if (existingIdx != null) {
+        const g = out[existingIdx]
+        g.count += 1
+        if (lifeMs > g.maxLifeMs) g.maxLifeMs = lifeMs
+        if (sp.endT == null) g.anyAlive = true
+      } else {
+        indexByKey.set(key, out.length)
+        out.push({
+          key,
+          rep: sp,
+          count: 1,
+          maxLifeMs: Math.max(0, lifeMs),
+          anyAlive: sp.endT == null
+        })
+      }
+    }
+    return out
+  }
+
+  const groupedSpawns = createMemo(() => groupSpawnBatch(replaySpawns()))
+  const groupedExpandedSpawns = createMemo(() => groupSpawnBatch(expandedBucketSpawns()))
+
+  const orderedTimelineBuckets = createMemo(() => {
+    const tl = replayTimeline()
+    if (!tl || !tl.buckets.length) return []
+    return replaySpawnOrder() === 'desc' ? [...tl.buckets].reverse() : tl.buckets
+  })
+
+  const timelineBucketMax = createMemo(() => {
+    const list = replayTimeline()?.buckets || []
+    let m = 1
+    for (const b of list) if (b.count > m) m = b.count
+    return m
+  })
+
+  const replayPlayheadPct = createMemo(() => {
+    const data = replayData()
+    if (!data || !data.frames.length) return 0
+    const span = Math.max(1, data.to - data.from)
+    const idx = Math.min(replayFrameIdx(), data.frames.length - 1)
+    const t0 = data.frames[idx]?.t ?? data.from
+    const t1 = idx + 1 < data.frames.length ? data.frames[idx + 1].t : t0
+    const t = t0 + (t1 - t0) * replayFrameAlpha()
+    return Math.max(0, Math.min(100, ((t - data.from) / span) * 100))
+  })
+
+  const replayHistogramMax = createMemo(() => {
+    const bins = replayHistogram()
+    let m = 1
+    for (const v of bins) if (v > m) m = v
+    return m
+  })
+
+  const replayOverviewMax = createMemo(() => {
+    const bins = replayOverview()?.bins || []
+    let m = 1
+    for (const b of bins) if (b.spawns > m) m = b.spawns
+    return m
+  })
+
+  const currentPlayheadT = createMemo(() => {
+    const d = replayData()
+    if (!d || !d.frames.length) return null
+    return d.frames[Math.min(replayFrameIdx(), d.frames.length - 1)]?.t ?? d.from
+  })
+
+  function handleTimelinePointer (e: PointerEvent | MouseEvent, commit: boolean) {
+    const data = replayData()
+    if (!data || !data.frames.length) return
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)))
+    const t = data.from + pct * (data.to - data.from)
+    const bins = replayHistogram()
+    const binIdx = bins.length ? Math.min(bins.length - 1, Math.floor(pct * bins.length)) : -1
+    setReplayDockHover({ pct: pct * 100, t, count: binIdx >= 0 ? bins[binIdx] : 0 })
+    if (commit) {
+      setReplayPlaying(false)
+      seekReplayToTime(t)
+    }
+  }
+
+  onMount(() => {
+    const onReplayKey = (e: KeyboardEvent) => {
+      const data = replayData()
+      if (mode() !== '3d' || !data || !data.frames.length || povMode()) return
+      const tag = (e.target as HTMLElement | null)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      if (e.code === 'Space') {
+        e.preventDefault()
+        if (!replayPlaying() && replayFrameIdx() >= data.frames.length - 1) setReplayFrameIdx(0)
+        setReplayPlaying(!replayPlaying())
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault()
+        stepReplaySec(e.shiftKey ? -30 : -5)
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault()
+        stepReplaySec(e.shiftKey ? 30 : 5)
+      }
+    }
+    window.addEventListener('keydown', onReplayKey)
+    onCleanup(() => window.removeEventListener('keydown', onReplayKey))
+  })
 
   async function loadReplayWindow (minutes: number) {
     setReplayBusy(true)
@@ -851,48 +1481,31 @@ export default function MapScreen (props: { active: boolean }) {
     }
     if (st?.oldestT && nextFrom < st.oldestT) {
       nextFrom = st.oldestT
-      nextTo = nextFrom + span
+      nextTo = Math.min(st.newestT || nextFrom + span, nextFrom + span)
     }
     await loadReplayRange(nextFrom, nextTo)
   }
 
-  async function jumpReplayToInput () {
-    const raw = replayJumpAt().trim()
-    if (!raw) return
-    const ts = Date.parse(raw)
-    if (!Number.isFinite(ts)) {
-      setReplayError('Pick a valid date/time first.')
-      return
-    }
-    await loadReplayRange(ts - 5 * 60 * 1000, ts + 25 * 60 * 1000)
+  async function applyCustomReplayRange (fromMs: number, toMs: number) {
+    if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs) return
+    setReplayJumpOpen(false)
+    await loadReplayRange(fromMs, toMs)
   }
 
   async function jumpToSpawn (sp: ReplayEntityMeta) {
+    setSelectedSpawnEid(sp.eid)
+    map3d?.setSelectedEntityId(`r:${sp.eid}`)
     if (mode() === '3d') {
       setPovMode(false)
       map3d?.focusPoint(sp.spawnX, sp.spawnY + 0.5, sp.spawnZ)
     }
-    setReplayBusy(true)
-    setReplayError('')
-    setReplayPlaying(false)
-    try {
-      const from = sp.spawnT - 5000
-      const to = sp.spawnT + 55000
-      const payload = await api<ReplayRangePayload>(token(), `/api/replay?from=${from}&to=${to}`)
-      setReplayData(payload)
-      let best = 0
-      for (let i = 0; i < payload.frames.length; i++) {
-        if (payload.frames[i].t >= sp.spawnT) {
-          best = i
-          break
-        }
-      }
-      setReplayFrameIdx(best)
-    } catch (err) {
-      setReplayError(err instanceof Error ? err.message : 'Could not jump to spawn')
-    } finally {
-      setReplayBusy(false)
+    const cur = replayData()
+    if (cur && cur.frames.length && sp.spawnT >= cur.from && sp.spawnT <= cur.to) {
+      setReplayPlaying(false)
+      seekReplayToTime(sp.spawnT)
+      return
     }
+    await loadReplayRange(sp.spawnT - 15_000, sp.spawnT + 45_000, sp.spawnT, false)
   }
 
   function exitReplay () {
@@ -1717,373 +2330,999 @@ export default function MapScreen (props: { active: boolean }) {
               }}
             </Show>
             <Show when={mode() === '3d' && showReplayPanel()}>
-              <div class="map-replay-panel">
-                <div class="map-counter-head">
-                  <p class="map-area-label">Entity Replay</p>
-                  <span class={(replayStatus()?.recording || state()?.replay?.recording) ? 'map-counter-total map-replay-rec' : 'map-counter-total'}>
-                    {replayData()
-                      ? 'REPLAY'
-                      : (replayStatus()?.recording || state()?.replay?.recording) ? 'REC 4Hz' : 'IDLE'}
-                  </span>
-                </div>
-                <div class="map-area-modes">
-                  <button
-                    type="button"
-                    class={(replayStatus()?.recording || state()?.replay?.recording) ? 'map-area-mode map-replay-rec' : 'map-area-mode on'}
-                    disabled={replayBusy()}
-                    onClick={() => sendReplayAction((replayStatus()?.recording || state()?.replay?.recording) ? 'stop' : 'start')}
-                  >
-                    {(replayStatus()?.recording || state()?.replay?.recording) ? 'Stop Rec' : 'Record'}
-                  </button>
-                  <button
-                    type="button"
-                    class="map-area-mode"
-                    disabled={replayBusy()}
-                    onClick={() => void refreshReplayMeta()}
-                  >
-                    Refresh
-                  </button>
-                  <button
-                    type="button"
-                    class="map-area-mode"
-                    disabled={replayBusy()}
-                    onClick={() => sendReplayAction('clear')}
-                  >
-                    Clear
-                  </button>
-                  <Show when={replayData()}>
-                    <button type="button" class="map-area-mode on" onClick={exitReplay}>
-                      Live
-                    </button>
-                  </Show>
-                </div>
-                <Show when={replayStatus()}>
-                  {(st) => (
-                    <p class="map-replay-meta">
-                      {st().entityCount} spawns · {formatBytes(st().dbBytes)} · {st().retentionHours >= 24 && st().retentionHours % 24 === 0 ? `${st().retentionHours / 24}d` : `${st().retentionHours}h`} cap
-                    </p>
-                  )}
+              <div class={replayCollapsed() ? 'map-replay-panel collapsed' : 'map-replay-panel'}>
+                <Show when={replayBusy() || replaySpawnsBusy()}>
+                  <md-linear-progress indeterminate class="map-replay-progress" />
                 </Show>
-                <div class="map-area-modes">
-                  <For each={[
-                    { h: 24, label: '1d' },
-                    { h: 168, label: '7d' },
-                    { h: 720, label: '30d' }
-                  ]}>
-                    {(opt) => (
-                      <button
-                        type="button"
-                        class={replayStatus()?.retentionHours === opt.h ? 'map-area-mode on' : 'map-area-mode'}
-                        disabled={replayBusy()}
-                        onClick={() => void setReplayRetention(opt.h)}
-                      >
-                        Keep {opt.label}
-                      </button>
-                    )}
-                  </For>
-                </div>
-                <div class="map-area-modes">
-                  <For each={[2, 5, 15, 30] as const}>
-                    {(mins) => (
-                      <button
-                        type="button"
-                        class="map-area-mode"
-                        disabled={replayBusy()}
-                        onClick={() => void loadReplayWindow(mins)}
-                      >
-                        Last {mins}m
-                      </button>
-                    )}
-                  </For>
-                  <button
-                    type="button"
-                    class="map-area-mode"
-                    disabled={replayBusy()}
-                    title="Step backward to earlier recorded window"
-                    onClick={() => void shiftReplayWindow(-1)}
-                  >
-                    ← Earlier
-                  </button>
-                  <button
-                    type="button"
-                    class="map-area-mode"
-                    disabled={replayBusy() || !replayData()}
-                    title="Step forward to later recorded window"
-                    onClick={() => void shiftReplayWindow(1)}
-                  >
-                    Later →
-                  </button>
-                </div>
-                <div class="map-area-modes">
-                  <input
-                    type="datetime-local"
-                    class="map-coord-input"
-                    aria-label="Jump replay to date and time"
-                    value={replayJumpAt()}
-                    onInput={(e) => setReplayJumpAt(e.currentTarget.value)}
-                  />
-                  <button
-                    type="button"
-                    class="map-area-mode"
-                    disabled={replayBusy() || !replayJumpAt()}
-                    onClick={() => void jumpReplayToInput()}
-                  >
-                    Go
-                  </button>
-                </div>
-                <Show when={replayData() && replayData()!.frames.length > 0}>
-                  <div class="map-replay-scrubber">
-                    <div class="map-area-modes">
-                      <button
-                        type="button"
-                        class={replayPlaying() ? 'map-area-mode on' : 'map-area-mode'}
-                        onClick={() => {
-                          if (!replayPlaying() && replayFrameIdx() >= replayData()!.frames.length - 1) {
-                            setReplayFrameIdx(0)
-                          }
-                          setReplayPlaying(!replayPlaying())
-                        }}
-                      >
-                        {replayPlaying() ? 'Pause' : 'Play'}
-                      </button>
-                      <For each={[0.5, 1, 2, 4] as const}>
-                        {(spd) => (
-                          <button
-                            type="button"
-                            class={replaySpeed() === spd ? 'map-area-mode on' : 'map-area-mode'}
-                            onClick={() => setReplaySpeed(spd)}
-                          >
-                            {spd}×
-                          </button>
+
+                {/* Production Header */}
+                <div class="map-replay-header">
+                  <div class="map-replay-title-group">
+                    <span class={(replayStatus()?.recording || state()?.replay?.recording) ? 'map-replay-dot live' : 'map-replay-dot'} />
+                    <div class="map-replay-title-col">
+                      <p class="map-area-label">Entity Replay</p>
+                      <Show when={replayStatus()}>
+                        {(st) => (
+                          <span class="map-replay-subtitle">
+                            {st().entityCount.toLocaleString()} spawns · {formatBytes(st().dbBytes)}
+                          </span>
                         )}
-                      </For>
-                      <button
-                        type="button"
-                        class={replayTrails() ? 'map-area-mode on' : 'map-area-mode'}
-                        onClick={() => setReplayTrails(!replayTrails())}
-                      >
-                        Trails
-                      </button>
-                    </div>
-                    <input
-                      type="range"
-                      class="map-slider"
-                      min="0"
-                      max={Math.max(0, replayData()!.frames.length - 1)}
-                      value={replayFrameIdx()}
-                      onInput={(e) => {
-                        setReplayPlaying(false)
-                        setReplayFrameIdx(Number(e.currentTarget.value))
-                      }}
-                    />
-                    <div class="map-replay-time">
-                      <span>{formatClock(replayData()!.frames[replayFrameIdx()]?.t || replayData()!.from)}</span>
-                      <span>
-                        {replayFrameIdx() + 1}/{replayData()!.frames.length} · {replayData()!.frames[replayFrameIdx()]?.e.length || 0} mobs
-                      </span>
+                      </Show>
                     </div>
                   </div>
-                </Show>
-                <div class="map-counter-head">
-                  <div class="map-area-modes">
+                  <div class="map-replay-head-actions">
                     <button
                       type="button"
-                      class={replayTab() === 'spawns' ? 'map-area-mode on' : 'map-area-mode'}
-                      onClick={() => setReplayTab('spawns')}
+                      class={(replayStatus()?.recording || state()?.replay?.recording) ? 'map-icon-chip rec' : 'map-icon-chip'}
+                      disabled={replayBusy()}
+                      title={(replayStatus()?.recording || state()?.replay?.recording) ? 'Stop 4Hz recording' : 'Start 4Hz recording'}
+                      onClick={() => sendReplayAction((replayStatus()?.recording || state()?.replay?.recording) ? 'stop' : 'start')}
                     >
-                      Spawns
+                      <md-icon>{(replayStatus()?.recording || state()?.replay?.recording) ? 'stop_circle' : 'fiber_manual_record'}</md-icon>
+                      <span>{(replayStatus()?.recording || state()?.replay?.recording) ? 'Rec' : 'Idle'}</span>
                     </button>
                     <button
                       type="button"
-                      class={replayTab() === 'hogs' ? 'map-area-mode on' : 'map-area-mode'}
-                      onClick={() => { setReplayTab('hogs'); void refreshReplayMeta() }}
+                      class={replayJumpOpen() ? 'map-icon-btn on' : 'map-icon-btn'}
+                      aria-label="Jump to date and time"
+                      title="Jump to date and time"
+                      onClick={() => { setReplayCollapsed(false); setReplayJumpOpen(!replayJumpOpen()); setReplaySettingsOpen(false) }}
                     >
-                      Cap-Hogs
+                      <md-icon>schedule</md-icon>
                     </button>
                     <button
                       type="button"
-                      class={replayTab() === 'hotspots' ? 'map-area-mode on' : 'map-area-mode'}
-                      onClick={() => { setReplayTab('hotspots'); void refreshReplayMeta() }}
+                      class={replaySettingsOpen() ? 'map-icon-btn on' : 'map-icon-btn'}
+                      aria-label="Storage settings"
+                      title="Storage & retention settings"
+                      onClick={() => { setReplayCollapsed(false); setReplaySettingsOpen(!replaySettingsOpen()); setReplayJumpOpen(false); setConfirmClearReplay(false) }}
                     >
-                      Hotspots
-                    </button>
-                  </div>
-                  <div class="map-area-modes">
-                    <button
-                      type="button"
-                      class={replaySpawnFilter() === 'hostile' ? 'map-area-mode on' : 'map-area-mode'}
-                      onClick={() => { setReplaySpawnFilter('hostile'); void refreshReplayMeta() }}
-                    >
-                      Hostile
+                      <md-icon>settings</md-icon>
                     </button>
                     <button
                       type="button"
-                      class={replaySpawnFilter() === '' ? 'map-area-mode on' : 'map-area-mode'}
-                      onClick={() => { setReplaySpawnFilter(''); void refreshReplayMeta() }}
+                      class="map-icon-btn"
+                      aria-label={replayCollapsed() ? 'Expand replay panel' : 'Collapse replay panel'}
+                      title={replayCollapsed() ? 'Expand' : 'Collapse'}
+                      onClick={() => setReplayCollapsed(!replayCollapsed())}
                     >
-                      All
+                      <md-icon>{replayCollapsed() ? 'expand_more' : 'expand_less'}</md-icon>
+                    </button>
+                    <button
+                      type="button"
+                      class="map-icon-btn"
+                      aria-label="Close replay panel"
+                      title="Close"
+                      onClick={() => { setShowReplayPanel(false); sessionStorage.setItem(REPLAY_PANEL_KEY, '0') }}
+                    >
+                      <md-icon>close</md-icon>
                     </button>
                   </div>
                 </div>
-                <Show when={replayTab() !== 'spawns'}>
-                  <div class="map-area-modes">
-                    <For each={[
-                      { h: 1 as const, label: '1h' },
-                      { h: 6 as const, label: '6h' },
-                      { h: 24 as const, label: '24h' },
-                      { h: 168 as const, label: '7d' }
-                    ]}>
-                      {(w) => (
+                <Show when={!replayCollapsed()}>
+                <div class="map-replay-body">
+
+                {/* Collapsible Storage & Retention Drawer */}
+                <Show when={replaySettingsOpen()}>
+                  <div class="map-replay-drawer">
+                    <div class="map-replay-drawer-row">
+                      <span class="map-replay-drawer-lbl">Retention</span>
+                      <div class="map-seg-group">
+                        <For each={[
+                          { h: 24, label: '1d' },
+                          { h: 168, label: '7d' },
+                          { h: 720, label: '30d' }
+                        ]}>
+                          {(opt) => (
+                            <button
+                              type="button"
+                              class={replayStatus()?.retentionHours === opt.h ? 'map-seg-btn on' : 'map-seg-btn'}
+                              disabled={replayBusy()}
+                              onClick={() => void setReplayRetention(opt.h)}
+                            >
+                              {opt.label}
+                            </button>
+                          )}
+                        </For>
+                      </div>
+                    </div>
+                    <Show
+                      when={!confirmClearReplay()}
+                      fallback={
+                        <div class="map-replay-confirm">
+                          <span>Delete all recorded frames &amp; spawns?</span>
+                          <div class="map-replay-confirm-actions">
+                            <button
+                              type="button"
+                              class="map-area-mode"
+                              onClick={() => setConfirmClearReplay(false)}
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              class="map-area-mode map-danger-btn"
+                              disabled={replayBusy()}
+                              onClick={() => {
+                                setConfirmClearReplay(false)
+                                void sendReplayAction('clear')
+                              }}
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+                      }
+                    >
+                      <div class="map-replay-drawer-row">
                         <button
                           type="button"
-                          class={analyzeHours() === w.h ? 'map-area-mode on' : 'map-area-mode'}
-                          onClick={() => { setAnalyzeHours(w.h); void refreshReplayMeta() }}
+                          class="map-icon-chip"
+                          disabled={replayBusy()}
+                          onClick={() => void refreshReplayMeta()}
                         >
-                          {w.label}
+                          <md-icon>refresh</md-icon>
+                          <span>Refresh</span>
                         </button>
-                      )}
-                    </For>
-                    <Show when={replayTab() === 'hogs'}>
-                      <For each={[
-                        { s: 30 as const, label: '≥30s' },
-                        { s: 120 as const, label: '≥2m' },
-                        { s: 600 as const, label: '≥10m' }
-                      ]}>
-                        {(m) => (
-                          <button
-                            type="button"
-                            class={analyzeMinAge() === m.s ? 'map-area-mode on' : 'map-area-mode'}
-                            onClick={() => { setAnalyzeMinAge(m.s); void refreshReplayMeta() }}
-                          >
-                            {m.label}
-                          </button>
-                        )}
-                      </For>
+                        <button
+                          type="button"
+                          class="map-icon-chip danger"
+                          disabled={replayBusy()}
+                          onClick={() => setConfirmClearReplay(true)}
+                        >
+                          <md-icon>delete_outline</md-icon>
+                          <span>Clear DB</span>
+                        </button>
+                      </div>
                     </Show>
                   </div>
                 </Show>
+
+                {/* Collapsible Custom Material 3 Dual Date-Time Range Picker */}
+                <Show when={replayJumpOpen()}>
+                  <div class="map-replay-drawer">
+                    <DateTimeRangePicker
+                      fromMs={replayData()?.from || replayTimeline()?.from || (Date.now() - 30 * 60_000)}
+                      toMs={replayData()?.to || replayTimeline()?.to || Date.now()}
+                      minMs={replayOverview()?.oldestT || replayStatus()?.oldestT}
+                      maxMs={replayOverview()?.newestT || replayStatus()?.newestT}
+                      busy={replayBusy()}
+                      onApply={(f, t) => void applyCustomReplayRange(f, t)}
+                      onCancel={() => setReplayJumpOpen(false)}
+                    />
+                  </div>
+                </Show>
+
+                {/* Active Viewing Range Pill (Click to open From/To Picker) */}
+                <button
+                  type="button"
+                  class="map-viewing-pill"
+                  title="Click to pick exact From and To date/time"
+                  onClick={() => { setReplayJumpOpen(!replayJumpOpen()); setReplaySettingsOpen(false) }}
+                >
+                  <span class="map-viewing-pill-lbl">{replayData() ? 'Viewing' : 'Window'}</span>
+                  <span class="map-viewing-pill-val">
+                    {replayData()
+                      ? formatFullRange(replayData()!.from, replayData()!.to)
+                      : replayTimeline()
+                        ? formatFullRange(replayTimeline()!.from, replayTimeline()!.to)
+                        : 'Last 30m'}
+                  </span>
+                  <md-icon>date_range</md-icon>
+                </button>
+
+                {/* Full-History Macro Timeline Bar */}
+                <Show when={(replayOverview()?.bins?.length || 0) > 0 && replayOverview()!.oldestT && replayOverview()!.newestT && (replayOverview()!.newestT! - replayOverview()!.oldestT! > 5 * 60_000)}>
+                  <div class="map-macro-wrap">
+                    <div class="map-macro-head">
+                      <span>Total DB</span>
+                      <span>
+                        {formatFullRange(replayOverview()!.oldestT!, replayOverview()!.newestT!)}
+                      </span>
+                    </div>
+                    <div class="map-macro-bars">
+                      <For each={replayOverview()!.bins}>{(b) => {
+                        const inWin = () => {
+                          const d = replayData()
+                          return Boolean(d && b.t1 >= d.from && b.t0 <= d.to)
+                        }
+                        const hPct = () => b.spawns > 0
+                          ? Math.max(18, Math.round((b.spawns / replayOverviewMax()) * 100))
+                          : (b.hasFrames ? 12 : 4)
+                        return (
+                          <button
+                            type="button"
+                            class={`map-macro-bar${inWin() ? ' active' : ''}${b.deaths > 0 ? ' has-death' : ''}${!b.hasFrames ? ' gap' : ''}`}
+                            style={{ height: `${hPct()}%` }}
+                            title={`${formatClock(b.t0)}–${formatClock(b.t1)} · ${b.spawns} spawns${b.deaths ? ` · ${b.deaths} death(s)` : ''}`}
+                            onClick={() => {
+                              const mid = Math.round((b.t0 + b.t1) / 2)
+                              void loadReplayRange(mid - 15 * 60_000, mid + 15 * 60_000, mid, false)
+                            }}
+                          />
+                        )
+                      }}</For>
+                    </div>
+                  </div>
+                </Show>
+
+                {/* Clean Window Selector */}
+                <div class="map-replay-window-bar">
+                  <button
+                    type="button"
+                    class="map-icon-btn"
+                    disabled={replayBusy()}
+                    aria-label="Earlier window"
+                    title="Step backward to earlier window"
+                    onClick={() => void shiftReplayWindow(-1)}
+                  >
+                    <md-icon>chevron_left</md-icon>
+                  </button>
+                  <div class="map-seg-group map-seg-grow">
+                    <For each={[2, 5, 15, 30] as const}>
+                      {(mins) => (
+                        <button
+                          type="button"
+                          class={replayData() && Math.abs((replayData()!.to - replayData()!.from) - mins * 60_000) < 10_000 ? 'map-seg-btn on' : 'map-seg-btn'}
+                          disabled={replayBusy()}
+                          onClick={() => void loadReplayWindow(mins)}
+                        >
+                          {mins}m
+                        </button>
+                      )}
+                    </For>
+                  </div>
+                  <button
+                    type="button"
+                    class="map-icon-btn"
+                    disabled={replayBusy() || !replayData()}
+                    aria-label="Later window"
+                    title="Step forward to later window"
+                    onClick={() => void shiftReplayWindow(1)}
+                  >
+                    <md-icon>chevron_right</md-icon>
+                  </button>
+                </div>
+
+                {/* Primary Segmented Tabs */}
+                <div class="map-seg-group map-seg-tabs">
+                  <button
+                    type="button"
+                    class={replayTab() === 'insights' ? 'map-seg-btn on' : 'map-seg-btn'}
+                    onClick={() => { setReplayTab('insights'); void refreshReplayMeta() }}
+                  >
+                    Insights
+                    <Show when={incidentCount() > 0}>
+                      <span class="map-tab-badge">{incidentCount()}</span>
+                    </Show>
+                  </button>
+                  <button
+                    type="button"
+                    class={replayTab() === 'spawns' ? 'map-seg-btn on' : 'map-seg-btn'}
+                    onClick={() => setReplayTab('spawns')}
+                  >
+                    Spawns
+                  </button>
+                  <button
+                    type="button"
+                    class={replayTab() === 'hogs' ? 'map-seg-btn on' : 'map-seg-btn'}
+                    onClick={() => { setReplayTab('hogs'); void refreshReplayMeta() }}
+                  >
+                    Hogs
+                  </button>
+                  <button
+                    type="button"
+                    class={replayTab() === 'hotspots' ? 'map-seg-btn on' : 'map-seg-btn'}
+                    onClick={() => { setReplayTab('hotspots'); void refreshReplayMeta() }}
+                  >
+                    Hotspots
+                  </button>
+                </div>
+
+                {/* Scope & Category Filter Bar */}
+                <Show when={replayTab() === 'insights' || replayTab() === 'hogs' || replayTab() === 'hotspots'}>
+                  <div class="map-replay-subbar">
+                    <div class="map-seg-group">
+                      <Show when={replayData()}>
+                        <button
+                          type="button"
+                          class={analyzeUseWindow() ? 'map-seg-btn on' : 'map-seg-btn'}
+                          title="Analyze only the currently loaded replay window"
+                          onClick={() => { setAnalyzeUseWindow(true); void refreshReplayMeta() }}
+                        >
+                          Win
+                        </button>
+                      </Show>
+                      <For each={[
+                        { h: 1 as const, label: '1h' },
+                        { h: 6 as const, label: '6h' },
+                        { h: 24 as const, label: '24h' },
+                        { h: 168 as const, label: '7d' }
+                      ]}>
+                        {(w) => (
+                          <button
+                            type="button"
+                            class={!analyzeUseWindow() && analyzeHours() === w.h ? 'map-seg-btn on' : 'map-seg-btn'}
+                            onClick={() => { setAnalyzeUseWindow(false); setAnalyzeHours(w.h); void refreshReplayMeta() }}
+                          >
+                            {w.label}
+                          </button>
+                        )}
+                      </For>
+                    </div>
+                    <Show when={replayTab() === 'hotspots'}>
+                      <button
+                        type="button"
+                        class={showHotspotHeatmap() ? 'map-icon-chip primary' : 'map-icon-chip'}
+                        title="Render 3D glowing spawn heatmap in the world"
+                        onClick={() => setShowHotspotHeatmap(!showHotspotHeatmap())}
+                      >
+                        <md-icon>local_fire_department</md-icon>
+                        <span>3D</span>
+                      </button>
+                    </Show>
+                    <Show when={replayTab() === 'hogs'}>
+                      <div class="map-seg-group">
+                        <For each={[
+                          { s: 30 as const, label: '30s' },
+                          { s: 120 as const, label: '2m' },
+                          { s: 600 as const, label: '10m' }
+                        ]}>
+                          {(m) => (
+                            <button
+                              type="button"
+                              class={analyzeMinAge() === m.s ? 'map-seg-btn on' : 'map-seg-btn'}
+                              onClick={() => { setAnalyzeMinAge(m.s); void refreshReplayMeta() }}
+                            >
+                              ≥{m.label}
+                            </button>
+                          )}
+                        </For>
+                      </div>
+                    </Show>
+                  </div>
+                </Show>
+
                 <Show when={replayError()}>
                   <p class="error">{replayError()}</p>
                 </Show>
+
+                {/* SPAWNS TAB */}
                 <Show when={replayTab() === 'spawns'}>
+                  {/* Clickable Mob Breakdown Tally Chips */}
+                  <Show when={replayByMob().length > 0}>
+                    <div class="map-mob-chips">
+                      <For each={replayByMob()}>{(m) => {
+                        const active = () => replaySpawnSearch().trim().toLowerCase() === m.name.toLowerCase()
+                        const rate = () => replayRatePerHour(m.count)
+                        return (
+                          <button
+                            type="button"
+                            class={active() ? 'map-mob-chip on' : 'map-mob-chip'}
+                            title={rate() ? `${m.name}: ${m.count} spawns (~${rate()}/h) — click to filter` : `${m.name}: ${m.count} spawns — click to filter`}
+                            onClick={() => toggleMobChip(m.name)}
+                          >
+                            <span
+                              class="map-structure-swatch"
+                              style={{
+                                background: '#' + entityPalette({
+                                  id: m.name,
+                                  type: m.type,
+                                  name: m.name,
+                                  category: m.category as EntityCategory,
+                                  x: 0,
+                                  y: 0,
+                                  z: 0,
+                                  yaw: 0,
+                                  pitch: 0,
+                                  distance: null
+                                }).toString(16).padStart(6, '0')
+                              }}
+                            />
+                            <span>{m.name}</span>
+                            <span class="map-mob-chip-n">
+                              {m.count}{rate() ? ` · ${rate()}/h` : ''}
+                            </span>
+                          </button>
+                        )
+                      }}</For>
+                    </div>
+                  </Show>
+
+                  {/* Compact Search + View Controls */}
+                  <div class="map-replay-search-row">
+                    <div class="map-search-field">
+                      <md-icon class="map-search-icon">search</md-icon>
+                      <input
+                        type="text"
+                        class="map-search-input"
+                        placeholder="Filter mob..."
+                        aria-label="Filter spawns by mob name"
+                        value={replaySpawnSearch()}
+                        onInput={(e) => scheduleSpawnSearch(e.currentTarget.value)}
+                      />
+                      <Show when={replaySpawnSearch()}>
+                        <button
+                          type="button"
+                          class="map-search-clear"
+                          aria-label="Clear search"
+                          onClick={() => { setReplaySpawnSearch(''); void fetchReplaySpawns() }}
+                        >
+                          <md-icon>close</md-icon>
+                        </button>
+                      </Show>
+                    </div>
+                    <button
+                      type="button"
+                      class={replaySpawnFilter() === 'hostile' ? 'map-icon-btn on' : 'map-icon-btn'}
+                      title={replaySpawnFilter() === 'hostile' ? 'Showing hostiles only (click for all)' : 'Showing all mobs (click for hostiles only)'}
+                      onClick={() => { setReplaySpawnFilter(replaySpawnFilter() === 'hostile' ? '' : 'hostile'); void refreshReplayMeta() }}
+                    >
+                      <md-icon>{replaySpawnFilter() === 'hostile' ? 'pest_control' : 'groups'}</md-icon>
+                    </button>
+                    <button
+                      type="button"
+                      class={replaySpawnsView() === 'minutes' ? 'map-icon-btn on' : 'map-icon-btn'}
+                      title={replaySpawnsView() === 'minutes' ? 'Grouped by minute (click for flat list)' : 'Flat list (click to group by minute)'}
+                      onClick={() => setReplaySpawnsView(replaySpawnsView() === 'minutes' ? 'flat' : 'minutes')}
+                    >
+                      <md-icon>{replaySpawnsView() === 'minutes' ? 'view_agenda' : 'view_list'}</md-icon>
+                    </button>
+                    <button
+                      type="button"
+                      class="map-icon-btn"
+                      disabled={replaySpawnsBusy()}
+                      title={replaySpawnOrder() === 'desc' ? 'Newest first (click for oldest first)' : 'Oldest first (click for newest first)'}
+                      onClick={() => {
+                        setReplaySpawnOrder(replaySpawnOrder() === 'desc' ? 'asc' : 'desc')
+                        void fetchReplaySpawns()
+                      }}
+                    >
+                      <md-icon>{replaySpawnOrder() === 'desc' ? 'arrow_downward' : 'arrow_upward'}</md-icon>
+                    </button>
+                    <Show when={replayData() && replayData()!.frames.length > 0}>
+                      <button
+                        type="button"
+                        class={replayNearPlayhead() ? 'map-icon-btn on' : 'map-icon-btn'}
+                        disabled={replaySpawnsBusy()}
+                        title="Sync spawns to ±1m around current playhead"
+                        onClick={() => {
+                          setReplayNearPlayhead(!replayNearPlayhead())
+                          void fetchReplaySpawns()
+                        }}
+                      >
+                        <md-icon>my_location</md-icon>
+                      </button>
+                    </Show>
+                  </div>
+
+                  {/* Complete Minute-by-Minute Accordion (100% of window, zero truncation) */}
+                  <Show when={replaySpawnsView() === 'minutes'}>
+                    <Show when={replayTimeline()}>
+                      {(tl) => (
+                        <div class="map-replay-coverage">
+                          <span>
+                            {tl().total.toLocaleString()} spawns
+                            {replayRatePerHour(tl().total) ? ` · ${replayRatePerHour(tl().total)!.toLocaleString()}/h` : ''}
+                          </span>
+                          <span>
+                            {tl().buckets.length} min{tl().stallBuckets > 0 ? ` · ${tl().stallBuckets} stall` : ''}
+                          </span>
+                        </div>
+                      )}
+                    </Show>
+                    <Show
+                      when={orderedTimelineBuckets().length > 0}
+                      fallback={
+                        <div class="map-replay-empty">
+                          <md-icon>history</md-icon>
+                          <p>{replaySpawnsBusy() ? 'Loading timeline...' : 'Load a window to inspect spawns.'}</p>
+                          <Show when={!replayData() && !replayBusy()}>
+                            <button
+                              type="button"
+                              class="map-icon-chip primary"
+                              onClick={() => void loadReplayWindow(15)}
+                            >
+                              <md-icon>play_arrow</md-icon>
+                              <span>Load Last 15m</span>
+                            </button>
+                          </Show>
+                        </div>
+                      }
+                    >
+                      <ul class="map-counter-list map-minute-list">
+                        <For each={orderedTimelineBuckets()}>{(bk) => {
+                          const isOpen = () => expandedBucketT0() === bk.t0
+                          const isNow = () => {
+                            const pt = currentPlayheadT()
+                            return pt != null && pt >= bk.t0 && pt <= bk.t1
+                          }
+                          const barPct = () => bk.count > 0 ? Math.max(8, Math.round((bk.count / timelineBucketMax()) * 100)) : 0
+                          return (
+                            <li class="map-minute-item">
+                              <button
+                                type="button"
+                                class={`map-minute-row${isOpen() ? ' open' : ''}${isNow() ? ' in-frame' : ''}${bk.count === 0 ? ' stall' : ''}`}
+                                onClick={() => void toggleTimelineBucket(bk.t0, bk.t1)}
+                              >
+                                <span class="map-minute-clock">{formatClock(bk.t0).slice(-8, -3)}</span>
+                                <span class="map-minute-bar-wrap">
+                                  <span class="map-minute-bar" style={{ width: `${barPct()}%` }} />
+                                </span>
+                                <span class="map-minute-mobs">
+                                  {bk.count === 0
+                                    ? '0 spawns (stall)'
+                                    : bk.mobs.map((m) => `${m.count} ${m.name}`).join(' · ')}
+                                </span>
+                                <Show when={bk.deaths > 0}>
+                                  <md-icon class="map-death-icon" title={`${bk.deaths} death(s)`}>warning</md-icon>
+                                </Show>
+                                <span class={bk.count === 0 ? 'map-life-pill hog' : 'map-counter-qty'}>
+                                  {bk.count}
+                                </span>
+                              </button>
+                              <Show when={isOpen()}>
+                                <div class="map-minute-detail">
+                                  <Show
+                                    when={!expandedBucketBusy()}
+                                    fallback={<p class="map-replay-scroll-hint">Loading minute spawns...</p>}
+                                  >
+                                    <Show
+                                      when={groupedExpandedSpawns().length > 0}
+                                      fallback={<p class="map-replay-scroll-hint">No spawns in this minute.</p>}
+                                    >
+                                      <ul class="map-minute-spawns">
+                                        <For each={groupedExpandedSpawns()}>{(g) => {
+                                          const sp = g.rep
+                                          const isHog = () => g.maxLifeMs >= 120_000
+                                          return (
+                                            <li>
+                                              <button
+                                                type="button"
+                                                class={selectedSpawnEid() === sp.eid ? 'map-entity-row selected' : 'map-entity-row'}
+                                                onClick={() => void jumpToSpawn(sp)}
+                                              >
+                                                <div class="map-entity-row-top">
+                                                  <span
+                                                    class="map-structure-swatch"
+                                                    style={{
+                                                      background: '#' + entityPalette({
+                                                        id: sp.id,
+                                                        type: sp.type,
+                                                        name: sp.name,
+                                                        category: sp.category,
+                                                        x: sp.spawnX,
+                                                        y: sp.spawnY,
+                                                        z: sp.spawnZ,
+                                                        yaw: 0,
+                                                        pitch: 0,
+                                                        distance: null
+                                                      }).toString(16).padStart(6, '0')
+                                                    }}
+                                                  />
+                                                  <span class="map-entity-row-title">{sp.name}</span>
+                                                  <Show when={g.count > 1}>
+                                                    <span class="map-batch-pill">×{g.count}</span>
+                                                  </Show>
+                                                  <span class="map-entity-row-time">{formatClock(sp.spawnT).slice(-8)}</span>
+                                                </div>
+                                                <div class="map-entity-row-sub">
+                                                  <span class="map-spawn-coords">
+                                                    {sp.spawnX.toFixed(2)}, {sp.spawnY.toFixed(1)}, {sp.spawnZ.toFixed(2)}
+                                                  </span>
+                                                  <span class={isHog() ? 'map-life-pill hog' : 'map-life-pill'}>
+                                                    {formatAge(g.maxLifeMs)}{g.anyAlive ? ' live' : ''}
+                                                  </span>
+                                                </div>
+                                              </button>
+                                            </li>
+                                          )
+                                        }}</For>
+                                      </ul>
+                                    </Show>
+                                  </Show>
+                                </div>
+                              </Show>
+                            </li>
+                          )
+                        }}</For>
+                      </ul>
+                    </Show>
+                  </Show>
+
+                  {/* Flat Spawns View (optional) */}
+                  <Show when={replaySpawnsView() === 'flat'}>
+                    <Show when={replaySpawnsTotal() > 0 || replaySpawns().length > 0}>
+                      <div class="map-replay-coverage">
+                        <span>
+                          {replaySpawns().length < replaySpawnsTotal()
+                            ? `${replaySpawns().length} / ${replaySpawnsTotal().toLocaleString()}`
+                            : `${replaySpawnsTotal().toLocaleString()} spawns`}
+                        </span>
+                        <Show when={replaySpawns().length > 0}>
+                          <span>
+                            {formatClock(Math.min(replaySpawns()[0].spawnT, replaySpawns()[replaySpawns().length - 1].spawnT))}
+                            {' – '}
+                            {formatClock(Math.max(replaySpawns()[0].spawnT, replaySpawns()[replaySpawns().length - 1].spawnT))}
+                          </span>
+                        </Show>
+                      </div>
+                    </Show>
+                    <Show
+                      when={groupedSpawns().length > 0}
+                      fallback={<p class="map-area-hint">{replaySpawnsBusy() ? 'Loading spawns...' : 'No matching spawns in this window.'}</p>}
+                    >
+                      <ul
+                        class="map-counter-list"
+                        onScroll={(e) => {
+                          const el = e.currentTarget
+                          if (replaySpawnsHasMore() && !replaySpawnsBusy() && el.scrollTop + el.clientHeight >= el.scrollHeight - 48) {
+                            void fetchReplaySpawns({ append: true })
+                          }
+                        }}
+                      >
+                        <For each={groupedSpawns()}>
+                          {(g) => {
+                            const sp = g.rep
+                            const isHog = () => g.maxLifeMs >= 120_000
+                            const isAliveNow = () => {
+                              const pt = currentPlayheadT()
+                              if (pt == null) return false
+                              const end = g.anyAlive ? Infinity : sp.spawnT + g.maxLifeMs
+                              return sp.spawnT <= pt && end >= pt
+                            }
+                            return (
+                              <li>
+                                <button
+                                  type="button"
+                                  class={`map-entity-row${selectedSpawnEid() === sp.eid ? ' selected' : ''}${isAliveNow() ? ' in-frame' : ''}`}
+                                  onClick={() => void jumpToSpawn(sp)}
+                                >
+                                  <div class="map-entity-row-top">
+                                    <span
+                                      class="map-structure-swatch"
+                                      style={{
+                                        background: '#' + entityPalette({
+                                          id: sp.id,
+                                          type: sp.type,
+                                          name: sp.name,
+                                          category: sp.category,
+                                          x: sp.spawnX,
+                                          y: sp.spawnY,
+                                          z: sp.spawnZ,
+                                          yaw: 0,
+                                          pitch: 0,
+                                          distance: null
+                                        }).toString(16).padStart(6, '0')
+                                      }}
+                                    />
+                                    <span class="map-entity-row-title">{sp.name}</span>
+                                    <Show when={g.count > 1}>
+                                      <span class="map-batch-pill">×{g.count}</span>
+                                    </Show>
+                                    <span class="map-entity-row-time">{formatClock(sp.spawnT)}</span>
+                                  </div>
+                                  <div class="map-entity-row-sub">
+                                    <span class="map-spawn-coords">
+                                      {sp.spawnX.toFixed(2)}, {sp.spawnY.toFixed(1)}, {sp.spawnZ.toFixed(2)}
+                                    </span>
+                                    <span class={isHog() ? 'map-life-pill hog' : 'map-life-pill'}>
+                                      {formatAge(g.maxLifeMs)}{g.anyAlive ? ' live' : ''}
+                                    </span>
+                                  </div>
+                                </button>
+                              </li>
+                            )
+                          }}
+                        </For>
+                      </ul>
+                      <Show when={replaySpawnsHasMore()}>
+                        <p class="map-replay-scroll-hint">
+                          {replaySpawnsBusy()
+                            ? 'Loading more spawns...'
+                            : `Scroll for more · ${Math.max(0, replaySpawnsTotal() - replaySpawns().length).toLocaleString()} left`}
+                        </p>
+                      </Show>
+                    </Show>
+                  </Show>
+                </Show>
+
+                {/* INSIGHTS (AUTO-DIAGNOSIS) TAB */}
+                <Show when={replayTab() === 'insights'}>
                   <Show
-                    when={replaySpawns().length > 0}
-                    fallback={<p class="map-area-hint">Press Record to log exact spawn origins at 4 Hz.</p>}
+                    when={analyzeData()?.health || replayDeaths().length > 0}
+                    fallback={
+                      <div class="map-replay-empty">
+                        <md-icon>analytics</md-icon>
+                        <p>No diagnostic data yet.</p>
+                        <button
+                          type="button"
+                          class="map-icon-chip primary"
+                          onClick={() => void refreshReplayMeta()}
+                        >
+                          <md-icon>refresh</md-icon>
+                          <span>Analyze</span>
+                        </button>
+                      </div>
+                    }
                   >
-                    <ul class="map-counter-list">
-                      <For each={replaySpawns()}>
-                        {(sp) => (
+                    {/* Farm Health KPI Strip */}
+                    <Show when={analyzeData()?.health}>
+                      {(h) => (
+                        <>
+                          <div class="map-kpi-grid">
+                            <div class="map-kpi-card">
+                              <span class="map-kpi-lbl">Uptime</span>
+                              <strong class={h().uptimePct < 75 ? 'map-kpi-val warn' : 'map-kpi-val ok'}>
+                                {h().uptimePct}%
+                              </strong>
+                            </div>
+                            <div class="map-kpi-card">
+                              <span class="map-kpi-lbl">Active Rate</span>
+                              <strong class="map-kpi-val">
+                                {h().activeRatePerHr.toLocaleString()}/h
+                              </strong>
+                            </div>
+                            <div class="map-kpi-card">
+                              <span class="map-kpi-lbl">Stalled</span>
+                              <strong class={h().stallMinutes > 0 ? 'map-kpi-val warn' : 'map-kpi-val'}>
+                                {h().stallMinutes}m
+                              </strong>
+                            </div>
+                          </div>
+
+                          {/* Mob Share & Rate Bars */}
+                          <Show when={h().byMob.length > 0}>
+                            <div class="map-rate-list">
+                              <For each={h().byMob.slice(0, 6)}>{(m) => (
+                                <button
+                                  type="button"
+                                  class="map-rate-row"
+                                  title={`Filter spawns to ${m.name}`}
+                                  onClick={() => {
+                                    setReplaySpawnSearch(m.name)
+                                    setReplayTab('spawns')
+                                    void fetchReplaySpawns()
+                                  }}
+                                >
+                                  <div class="map-rate-row-head">
+                                    <span class="map-rate-name">
+                                      <span
+                                        class="map-structure-swatch"
+                                        style={{
+                                          background: '#' + entityPalette({
+                                            id: m.name,
+                                            type: m.type,
+                                            name: m.name,
+                                            category: m.category,
+                                            x: 0,
+                                            y: 0,
+                                            z: 0,
+                                            yaw: 0,
+                                            pitch: 0,
+                                            distance: null
+                                          }).toString(16).padStart(6, '0')
+                                        }}
+                                      />
+                                      {m.name}
+                                    </span>
+                                    <span class="map-rate-nums">
+                                      {m.perHr.toLocaleString()}/h · {m.pct}%
+                                    </span>
+                                  </div>
+                                  <div class="map-rate-track">
+                                    <div class="map-rate-fill" style={{ width: `${Math.max(4, Math.min(100, m.pct))}%` }} />
+                                  </div>
+                                </button>
+                              )}</For>
+                            </div>
+                          </Show>
+                        </>
+                      )}
+                    </Show>
+
+                    {/* Auto-Detected Incidents (Deaths + Stalls with Culprits) */}
+                    <div class="map-incidents-head">
+                      <span>Incidents</span>
+                      <span>
+                        {replayDeaths().length} death{replayDeaths().length === 1 ? '' : 's'} · {(analyzeData()?.stalls?.length || 0)} stall{(analyzeData()?.stalls?.length || 0) === 1 ? '' : 's'}
+                      </span>
+                    </div>
+                    <Show
+                      when={replayDeaths().length > 0 || (analyzeData()?.stalls?.length || 0) > 0}
+                      fallback={
+                        <div class="map-replay-empty compact">
+                          <md-icon>verified_user</md-icon>
+                          <p>Farm running clean — no stalls or deaths detected.</p>
+                        </div>
+                      }
+                    >
+                      <ul class="map-counter-list">
+                        <For each={replayDeaths()}>{(d) => (
                           <li>
                             <button
                               type="button"
-                              class="map-counter-row"
-                              title={`Jump to ${sp.name} spawn at ${sp.spawnX.toFixed(2)}, ${sp.spawnY.toFixed(2)}, ${sp.spawnZ.toFixed(2)}`}
-                              onClick={() => void jumpToSpawn(sp)}
+                              class="map-entity-row map-death-row"
+                              disabled={replayBusy()}
+                              onClick={() => void jumpToCombatMoment(d.t)}
                             >
-                              <span
-                                class="map-structure-swatch"
-                                style={{
-                                  background: '#' + entityPalette({
-                                    id: sp.id,
-                                    type: sp.type,
-                                    name: sp.name,
-                                    category: sp.category,
-                                    x: sp.spawnX,
-                                    y: sp.spawnY,
-                                    z: sp.spawnZ,
-                                    yaw: 0,
-                                    pitch: 0,
-                                    distance: null
-                                  }).toString(16).padStart(6, '0')
-                                }}
-                              />
-                              <span class="map-counter-name">
-                                {sp.name}
-                                <span class="map-spawn-coords">
-                                  {' '}{sp.spawnX.toFixed(2)}, {sp.spawnY.toFixed(2)}, {sp.spawnZ.toFixed(2)}
+                              <div class="map-entity-row-top">
+                                <md-icon class="map-death-icon">warning</md-icon>
+                                <span class="map-entity-row-title">
+                                  Died · {d.nearestMob ? `${d.nearestMob}${d.nearestDist != null ? ` (${d.nearestDist.toFixed(1)}b)` : ''}` : (d.cause || 'unknown')}
                                 </span>
-                              </span>
-                              <span class="map-counter-dist">{formatClock(sp.spawnT)}</span>
+                                <span class="map-entity-row-time">{formatClock(d.t)}</span>
+                              </div>
+                              <div class="map-entity-row-sub">
+                                <span class="map-spawn-coords">
+                                  {d.x != null && d.y != null && d.z != null
+                                    ? `${d.dim || ''} · ${d.x.toFixed(1)}, ${d.y.toFixed(1)}, ${d.z.toFixed(1)}`
+                                    : (d.summary || 'Watch replay')}
+                                </span>
+                                <span class="map-life-pill">Watch</span>
+                              </div>
                             </button>
                           </li>
-                        )}
-                      </For>
-                    </ul>
+                        )}</For>
+                        <For each={analyzeData()?.stalls || []}>{(st) => (
+                          <li class="map-stall-card">
+                            <button
+                              type="button"
+                              class="map-entity-row map-stall-row"
+                              onClick={() => {
+                                const c = st.culprits[0]
+                                if (c) {
+                                  void jumpToTimestamp(c.spawnT, c.spawnX, c.spawnY, c.spawnZ)
+                                } else {
+                                  void loadReplayRange(st.startT - 60_000, st.endT + 60_000, st.startT, true)
+                                }
+                              }}
+                            >
+                              <div class="map-entity-row-top">
+                                <md-icon class="map-stall-icon">hourglass_disabled</md-icon>
+                                <span class="map-entity-row-title">
+                                  Farm Stall ({formatAge(st.durationMs)})
+                                </span>
+                                <span class="map-entity-row-time">{formatClock(st.startT)}</span>
+                              </div>
+                              <div class="map-entity-row-sub">
+                                <span>
+                                  {st.culprits.length > 0
+                                    ? `Likely: ${st.culprits.map((c) => `${c.name} (${formatAge(c.ageMs)})`).join(', ')}`
+                                    : `${st.spawnsDuring} spawns during stall`}
+                                </span>
+                                <span class="map-life-pill hog">Inspect</span>
+                              </div>
+                            </button>
+                          </li>
+                        )}</For>
+                      </ul>
+                    </Show>
                   </Show>
                 </Show>
+
+                {/* HOGS TAB */}
                 <Show when={replayTab() === 'hogs'}>
                   <Show
                     when={(analyzeData()?.capHogs?.length || 0) > 0}
-                    fallback={<p class="map-area-hint">No long-lived mobs found in the last {analyzeHours()}h (≥{analyzeMinAge()}s).</p>}
+                    fallback={
+                      <div class="map-replay-empty">
+                        <md-icon>check_circle</md-icon>
+                        <p>No long-lived cap-hogs (≥{analyzeMinAge()}s).</p>
+                      </div>
+                    }
                   >
                     <ul class="map-counter-list">
                       <For each={analyzeData()!.capHogs}>
-                        {(hog) => (
-                          <li>
-                            <button
-                              type="button"
-                              class="map-counter-row"
-                              title={`${hog.name} lived ${formatAge(hog.ageMs)} (${hog.alive ? 'still alive' : hog.endReason || 'gone'}) @ ${hog.spawnX.toFixed(2)}, ${hog.spawnY.toFixed(2)}, ${hog.spawnZ.toFixed(2)}`}
-                              onClick={() => void jumpToTimestamp(hog.spawnT, hog.spawnX, hog.spawnY, hog.spawnZ)}
-                            >
-                              <span
-                                class="map-structure-swatch"
-                                style={{
-                                  background: '#' + entityPalette({
-                                    id: hog.id,
-                                    type: hog.type,
-                                    name: hog.name,
-                                    category: hog.category,
-                                    x: hog.spawnX,
-                                    y: hog.spawnY,
-                                    z: hog.spawnZ,
-                                    yaw: 0,
-                                    pitch: 0,
-                                    distance: null
-                                  }).toString(16).padStart(6, '0')
+                        {(hog) => {
+                          const copyKey = `hog:${hog.eid}`
+                          return (
+                            <li>
+                              <button
+                                type="button"
+                                class="map-entity-row"
+                                onClick={() => {
+                                  setSelectedSpawnEid(hog.eid)
+                                  map3d?.setSelectedEntityId(`r:${hog.eid}`)
+                                  void jumpToTimestamp(hog.spawnT, hog.spawnX, hog.spawnY, hog.spawnZ)
                                 }}
-                              />
-                              <span class="map-counter-name">
-                                {hog.name}{hog.alive ? ' ●' : ''}
-                                <span class="map-spawn-coords">
-                                  {' '}{hog.spawnX.toFixed(2)}, {hog.spawnY.toFixed(2)}, {hog.spawnZ.toFixed(2)}
-                                </span>
-                              </span>
-                              <span class="map-counter-qty">{formatAge(hog.ageMs)}</span>
-                            </button>
-                          </li>
-                        )}
+                              >
+                                <div class="map-entity-row-top">
+                                  <span
+                                    class="map-structure-swatch"
+                                    style={{
+                                      background: '#' + entityPalette({
+                                        id: hog.id,
+                                        type: hog.type,
+                                        name: hog.name,
+                                        category: hog.category,
+                                        x: hog.spawnX,
+                                        y: hog.spawnY,
+                                        z: hog.spawnZ,
+                                        yaw: 0,
+                                        pitch: 0,
+                                        distance: null
+                                      }).toString(16).padStart(6, '0')
+                                    }}
+                                  />
+                                  <span class="map-entity-row-title">
+                                    {hog.name}{hog.alive ? ' (live)' : ''}
+                                  </span>
+                                  <span class="map-life-pill hog">{formatAge(hog.ageMs)}</span>
+                                </div>
+                                <div class="map-entity-row-sub">
+                                  <span class="map-spawn-coords">
+                                    {hog.spawnX.toFixed(2)}, {hog.spawnY.toFixed(1)}, {hog.spawnZ.toFixed(2)}
+                                  </span>
+                                  <span
+                                    role="button"
+                                    tabIndex={0}
+                                    class="map-copy-mini"
+                                    title="Copy block coordinates"
+                                    onClick={(e) => copyReplayCoords(copyKey, hog.spawnX, hog.spawnY, hog.spawnZ, e)}
+                                  >
+                                    <md-icon>{copiedReplayKey() === copyKey ? 'check' : 'content_copy'}</md-icon>
+                                  </span>
+                                </div>
+                              </button>
+                            </li>
+                          )
+                        }}
                       </For>
                     </ul>
                   </Show>
                 </Show>
+
+                {/* HOTSPOTS TAB */}
                 <Show when={replayTab() === 'hotspots'}>
                   <Show
                     when={(analyzeData()?.hotspots?.length || 0) > 0}
-                    fallback={<p class="map-area-hint">No spawn hotspots in the last {analyzeHours()}h.</p>}
+                    fallback={
+                      <div class="map-replay-empty">
+                        <md-icon>location_off</md-icon>
+                        <p>No spawn hotspots recorded yet.</p>
+                      </div>
+                    }
                   >
                     <ul class="map-counter-list">
                       <For each={analyzeData()!.hotspots}>
-                        {(hs) => (
-                          <li>
-                            <button
-                              type="button"
-                              class="map-counter-row"
-                              title={`${hs.mobs} · max age ${formatAge(hs.maxAgeMs)} · exact avg ${hs.x.toFixed(2)}, ${hs.y.toFixed(2)}, ${hs.z.toFixed(2)}`}
-                              onClick={() => void jumpToTimestamp(hs.lastSpawnT, hs.x, hs.y, hs.z)}
-                            >
-                              <span class="map-counter-name">
-                                <span class="map-spawn-coords">{hs.bx}, {hs.by}, {hs.bz}</span>
-                                {' · '}{hs.mobs}
-                              </span>
-                              <span class="map-counter-dist">max {formatAge(hs.maxAgeMs)}</span>
-                              <span class="map-counter-qty">×{hs.count}</span>
-                            </button>
-                          </li>
-                        )}
+                        {(hs) => {
+                          const copyKey = `hs:${hs.bx},${hs.by},${hs.bz}`
+                          return (
+                            <li>
+                              <button
+                                type="button"
+                                class="map-entity-row"
+                                onClick={() => void jumpToTimestamp(hs.lastSpawnT, hs.x, hs.y, hs.z)}
+                              >
+                                <div class="map-entity-row-top">
+                                  <span class="map-entity-row-title map-spawn-coords">
+                                    {hs.bx}, {hs.by}, {hs.bz}
+                                  </span>
+                                  <span class="map-batch-pill">×{hs.count}</span>
+                                  <span class="map-entity-row-time">max {formatAge(hs.maxAgeMs)}</span>
+                                </div>
+                                <div class="map-entity-row-sub">
+                                  <span class="map-hotspot-mobs">{hs.mobs}</span>
+                                  <span
+                                    role="button"
+                                    tabIndex={0}
+                                    class="map-copy-mini"
+                                    title="Copy block coordinates"
+                                    onClick={(e) => copyReplayCoords(copyKey, hs.bx, hs.by, hs.bz, e)}
+                                  >
+                                    <md-icon>{copiedReplayKey() === copyKey ? 'check' : 'content_copy'}</md-icon>
+                                  </span>
+                                </div>
+                              </button>
+                            </li>
+                          )
+                        }}
                       </For>
                     </ul>
                   </Show>
+                </Show>
+                </div>
                 </Show>
               </div>
             </Show>
@@ -2453,6 +3692,177 @@ export default function MapScreen (props: { active: boolean }) {
               ? 'FPS Locked · WASD move · Space jump · L-Click swing · R-Click throw trident · Esc unlock'
               : 'POV Mode · Click map to lock cursor (or drag to look around)'}
           </p>
+        </Show>
+        {/* Top-Center Replay Mode Banner */}
+        <Show when={mode() === '3d' && replayData()}>
+          {(d) => (
+            <div class="map-replay-banner" onPointerDown={(e) => e.stopPropagation()}>
+              <span class="map-replay-banner-pill">REPLAY</span>
+              <span class="map-replay-banner-text">
+                {formatClock(d().from)} – {formatClock(d().to)}
+                {d().anchor?.dim ? ` · ${d().anchor!.dim}` : ''}
+              </span>
+              <button
+                type="button"
+                class="map-icon-chip primary"
+                onClick={exitReplay}
+              >
+                <md-icon>sensors</md-icon>
+                <span>Back to Live</span>
+              </button>
+            </div>
+          )}
+        </Show>
+
+        {/* Bottom Floating Cinema Timeline Dock */}
+        <Show when={mode() === '3d' && replayData() && replayData()!.frames.length > 0}>
+          <div
+            class={(show3dPanel() || showEntityCounter() || showReplayPanel() || showStructures()) ? 'map-replay-dock with-left' : 'map-replay-dock'}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <div class="map-replay-dock-top">
+              <div class="map-replay-dock-controls">
+                <button
+                  type="button"
+                  class="map-icon-btn"
+                  disabled={replayBusy()}
+                  aria-label="Earlier window"
+                  title="Earlier window"
+                  onClick={() => void shiftReplayWindow(-1)}
+                >
+                  <md-icon>skip_previous</md-icon>
+                </button>
+                <button
+                  type="button"
+                  class="map-icon-btn"
+                  aria-label="Back 10 seconds"
+                  title="Back 10s (←)"
+                  onClick={() => stepReplaySec(-10)}
+                >
+                  <md-icon>replay_10</md-icon>
+                </button>
+                <button
+                  type="button"
+                  class={replayPlaying() ? 'map-icon-chip primary' : 'map-icon-chip'}
+                  title="Play / Pause (Space)"
+                  onClick={() => {
+                    if (!replayPlaying() && replayFrameIdx() >= replayData()!.frames.length - 1) {
+                      setReplayFrameIdx(0)
+                    }
+                    setReplayPlaying(!replayPlaying())
+                  }}
+                >
+                  <md-icon>{replayPlaying() ? 'pause' : 'play_arrow'}</md-icon>
+                  <span>{replayPlaying() ? 'Pause' : 'Play'}</span>
+                </button>
+                <button
+                  type="button"
+                  class="map-icon-btn"
+                  aria-label="Forward 10 seconds"
+                  title="Forward 10s (→)"
+                  onClick={() => stepReplaySec(10)}
+                >
+                  <md-icon>forward_10</md-icon>
+                </button>
+                <button
+                  type="button"
+                  class="map-icon-btn"
+                  disabled={replayBusy()}
+                  aria-label="Later window"
+                  title="Later window"
+                  onClick={() => void shiftReplayWindow(1)}
+                >
+                  <md-icon>skip_next</md-icon>
+                </button>
+                <button
+                  type="button"
+                  class="map-icon-chip"
+                  title="Cycle playback speed"
+                  onClick={() => {
+                    const speeds: Array<0.5 | 1 | 2 | 4> = [0.5, 1, 2, 4]
+                    setReplaySpeed(speeds[(speeds.indexOf(replaySpeed()) + 1) % speeds.length])
+                  }}
+                >
+                  <span>{replaySpeed()}×</span>
+                </button>
+                <button
+                  type="button"
+                  class={replayTrails() ? 'map-icon-btn on' : 'map-icon-btn'}
+                  aria-label="Toggle movement trails"
+                  title="Toggle 3D movement trails"
+                  onClick={() => setReplayTrails(!replayTrails())}
+                >
+                  <md-icon>timeline</md-icon>
+                </button>
+                <button
+                  type="button"
+                  class="map-icon-btn"
+                  aria-label="Focus camera on Bot"
+                  title="Focus camera on Bot"
+                  onClick={focusReplayBot}
+                >
+                  <md-icon>person_pin_circle</md-icon>
+                </button>
+              </div>
+              <div class="map-replay-dock-meta">
+                <span class="map-replay-clock">
+                  {formatClock(replayData()!.frames[replayFrameIdx()]?.t || replayData()!.from)}
+                </span>
+                <span class="map-replay-dock-sub">
+                  {replayData()!.frames[replayFrameIdx()]?.e.length || 0} mobs
+                </span>
+              </div>
+            </div>
+            <div
+              class="map-replay-sparkline"
+              onPointerDown={(e) => {
+                ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+                handleTimelinePointer(e, true)
+              }}
+              onPointerMove={(e) => handleTimelinePointer(e, e.buttons === 1 || e.pressure > 0)}
+              onPointerUp={(e) => {
+                try { (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId) } catch { /* ignore */ }
+              }}
+              onPointerLeave={() => setReplayDockHover(null)}
+            >
+              <Show when={replayHistogram().length > 0}>
+                <div class="map-spark-bars" aria-hidden="true">
+                  <For each={replayHistogram()}>{(val) => (
+                    <span
+                      class={val === 0 ? 'map-spark-bar empty' : 'map-spark-bar'}
+                      style={{ height: `${val === 0 ? 8 : Math.max(14, Math.round((val / replayHistogramMax()) * 100))}%` }}
+                    />
+                  )}</For>
+                </div>
+              </Show>
+              <Show when={replayWindowMarkers().length > 0}>
+                <div class="map-spark-markers">
+                  <For each={replayWindowMarkers()}>{(m) => (
+                    <button
+                      type="button"
+                      class={`map-scrubber-mark kind-${m.kind}`}
+                      style={{ left: `${m.pct}%` }}
+                      title={`${m.kind.toUpperCase()} @ ${formatClock(m.t)} — ${m.summary || ''}`}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setReplayPlaying(false)
+                        seekReplayToTime(m.t - 3000)
+                      }}
+                    />
+                  )}</For>
+                </div>
+              </Show>
+              <div class="map-spark-playhead" style={{ left: `${replayPlayheadPct()}%` }} />
+              <Show when={replayDockHover()}>
+                {(h) => (
+                  <div class="map-spark-tooltip" style={{ left: `${Math.max(8, Math.min(92, h().pct))}%` }}>
+                    {formatClock(h().t)}{replayHistogram().length ? ` · ${h().count} spawns` : ''}
+                  </div>
+                )}
+              </Show>
+            </div>
+          </div>
         </Show>
         <p class="map-chip">{chip()}</p>
       </div>

@@ -107,6 +107,43 @@ export interface ReplayHotspot {
   mobs: string
 }
 
+export interface ReplayStallCulprit {
+  eid: number
+  name: string
+  type: string
+  category: EntityCategory
+  spawnT: number
+  spawnX: number
+  spawnY: number
+  spawnZ: number
+  ageMs: number
+}
+
+export interface ReplayStallIncident {
+  startT: number
+  endT: number
+  durationMs: number
+  spawnsDuring: number
+  culprits: ReplayStallCulprit[]
+}
+
+export interface ReplayFarmHealth {
+  recordedMinutes: number
+  activeMinutes: number
+  stallMinutes: number
+  uptimePct: number
+  activeRatePerHr: number
+  overallRatePerHr: number
+  byMob: Array<{
+    name: string
+    type: string
+    category: EntityCategory
+    count: number
+    pct: number
+    perHr: number
+  }>
+}
+
 export interface ReplayAnalyzePayload {
   hours: number
   minAgeSec: number
@@ -114,6 +151,9 @@ export interface ReplayAnalyzePayload {
   totalSpawns: number
   capHogs: ReplayCapHog[]
   hotspots: ReplayHotspot[]
+  health?: ReplayFarmHealth
+  stalls?: ReplayStallIncident[]
+  deaths?: CombatEvent[]
 }
 
 export interface ChatLine {
@@ -171,6 +211,23 @@ export interface BotActionState {
   pathLabel: string
 }
 
+export interface CombatEvent {
+  id: number
+  t: number
+  kind: 'death' | 'hurt' | 'armor_hit' | 'respawn' | string
+  damage: number | null
+  hp: number | null
+  maxHp: number | null
+  cause: string | null
+  dim: string | null
+  x: number | null
+  y: number | null
+  z: number | null
+  nearestMob: string | null
+  nearestDist: number | null
+  summary: string | null
+}
+
 export interface DashState {
   status: string
   username: string
@@ -214,7 +271,8 @@ export interface DashState {
   }
   chat: ChatLine[]
   control: { desired: string }
-  logs: { text: string }[]
+  logs: { at?: string; text: string }[]
+  combat?: CombatEvent[]
   glyphs?: GlyphPage[]
   replay?: { recording: boolean }
   raid?: {

@@ -6,7 +6,58 @@ import ItemIcon from '../components/ItemIcon'
 import NavIcon from '../components/NavIcon'
 import PixelPin from '../components/PixelPin'
 import { postJson, sessionText, state } from '../store'
-import type { EntityCategory, InventorySlot, Player, SavedPoint } from '../types'
+import type { CombatEvent, EntityCategory, InventorySlot, Player, SavedPoint } from '../types'
+
+function formatCombatTime (ms: number) {
+  const d = new Date(ms)
+  if (Number.isNaN(d.getTime())) return '—'
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const mon = d.toLocaleString(undefined, { month: 'short' })
+  return `${mon} ${d.getDate()}, ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
+function formatAgo (ms: number) {
+  const sec = Math.max(0, Math.floor((Date.now() - ms) / 1000))
+  if (sec < 60) return `${sec}s ago`
+  const min = Math.floor(sec / 60)
+  if (min < 60) return `${min}m ago`
+  const hr = Math.floor(min / 60)
+  if (hr < 24) return `${hr}h ${min % 60}m ago`
+  return `${Math.floor(hr / 24)}d ${hr % 24}h ago`
+}
+
+function combatKindLabel (kind: string) {
+  if (kind === 'death') return 'DEATH'
+  if (kind === 'hurt') return 'HURT'
+  if (kind === 'armor_hit') return 'ARMOR'
+  if (kind === 'respawn') return 'RESPAWN'
+  return kind.toUpperCase()
+}
+
+function combatDetail (ev: CombatEvent) {
+  const parts: string[] = []
+  if (ev.kind === 'death') {
+    if (ev.cause && ev.cause !== 'set_health' && ev.cause !== 'unknown') parts.push(ev.cause)
+    if (ev.damage != null) parts.push(`-${ev.damage.toFixed(1)} HP`)
+  } else if (ev.kind === 'hurt') {
+    if (ev.damage != null) parts.push(`-${ev.damage.toFixed(1)} HP`)
+    if (ev.hp != null && ev.maxHp != null) parts.push(`→ ${ev.hp.toFixed(1)}/${ev.maxHp}`)
+  } else if (ev.kind === 'armor_hit') {
+    if (ev.cause) parts.push(ev.cause)
+    if (ev.damage != null) parts.push(`dmg ${ev.damage}`)
+  } else if (ev.kind === 'respawn') {
+    parts.push('Back alive')
+  }
+  if (ev.nearestMob) {
+    parts.push(`${ev.nearestMob}${ev.nearestDist != null ? ` (${ev.nearestDist.toFixed(1)}b)` : ''}`)
+  }
+  if (ev.x != null && ev.y != null && ev.z != null) {
+    parts.push(`${formatDimension(ev.dim || undefined)} (${Math.round(ev.x)}, ${Math.round(ev.y)}, ${Math.round(ev.z)})`)
+  } else if (ev.dim) {
+    parts.push(formatDimension(ev.dim))
+  }
+  return parts.join(' · ') || ev.summary || 'Combat event'
+}
 
 function formatCoord (value: number) {
   return Number(value).toFixed(1)
@@ -70,7 +121,9 @@ export default function StatusScreen () {
   const [settingsError, setSettingsError] = createSignal('')
   const [copiedKey, setCopiedKey] = createSignal<'coords' | 'seed' | null>(null)
   const [entityFilter, setEntityFilter] = createSignal<'all' | EntityCategory>('all')
-  const [feedTab, setFeedTab] = createSignal<'chat' | 'logs'>('chat')
+  const [feedTab, setFeedTab] = createSignal<'chat' | 'combat' | 'logs'>('chat')
+  const [combatFilter, setCombatFilter] = createSignal<'all' | 'death' | 'hurt'>('all')
+  const [dismissedDeathId, setDismissedDeathId] = createSignal<number | null>(null)
 
   const online = () => state()?.status === 'online'
   const running = () => state()?.control?.desired !== 'stopped'
@@ -179,9 +232,40 @@ export default function StatusScreen () {
     return lines.slice(-12).reverse()
   })
 
+  const combatEvents = createMemo(() => state()?.combat || [])
+
+  const recentDeaths = createMemo(() => {
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000
+    return combatEvents().filter((e) => e.kind === 'death' && e.t >= cutoff)
+  })
+
+  const lastDeath = createMemo(() => {
+    const d = recentDeaths()[0] || null
+    if (!d || d.id === dismissedDeathId()) return null
+    return d
+  })
+
+  const filteredCombat = createMemo(() => {
+    const f = combatFilter()
+    const list = combatEvents()
+    if (f === 'all') return list
+    if (f === 'death') return list.filter((e) => e.kind === 'death')
+    return list.filter((e) => e.kind === 'hurt' || e.kind === 'armor_hit')
+  })
+
+  function openReplayAt (t: number) {
+    navigate(`/map?replayAt=${Math.round(t)}`)
+  }
+
   const recentLogs = createMemo(() => {
     const lines = state()?.logs || []
-    return lines.slice(-25).map((l) => l.text).join('\n')
+    const pad = (n: number) => String(n).padStart(2, '0')
+    return lines.slice(-150).map((l) => {
+      if (!l.at) return l.text
+      const d = new Date(l.at)
+      if (Number.isNaN(d.getTime())) return l.text
+      return `[${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}] ${l.text}`
+    }).join('\n')
   })
 
   const simText = () => {
@@ -279,6 +363,45 @@ export default function StatusScreen () {
     <div class="status-screen">
       {/* Column 1: Bot Telemetry, Inventory & Automation */}
       <div class="status-col status-col-primary">
+        <Show when={lastDeath()}>
+          {(death) => (
+            <div class="death-alert-banner" role="alert">
+              <div class="death-alert-body">
+                <div class="death-alert-head">
+                  <span class="combat-badge kind-death">DIED</span>
+                  <span class="death-alert-time">{formatAgo(death().t)} · {formatCombatTime(death().t)}</span>
+                </div>
+                <p class="death-alert-detail">{combatDetail(death())}</p>
+              </div>
+              <div class="death-alert-actions">
+                <button
+                  type="button"
+                  class="combat-replay-btn primary"
+                  onClick={() => openReplayAt(death().t)}
+                >
+                  <md-icon>play_arrow</md-icon>
+                  <span>Watch Replay</span>
+                </button>
+                <button
+                  type="button"
+                  class="combat-replay-btn"
+                  onClick={() => setFeedTab('combat')}
+                >
+                  <md-icon>history</md-icon>
+                  <span>History</span>
+                </button>
+                <button
+                  type="button"
+                  class="death-alert-close"
+                  aria-label="Dismiss death alert"
+                  onClick={() => setDismissedDeathId(death().id)}
+                >
+                  <md-icon>close</md-icon>
+                </button>
+              </div>
+            </div>
+          )}
+        </Show>
         <md-filled-card class="card status-card-you">
           <div class="card-head">
             <h2 class="card-title">You</h2>
@@ -694,6 +817,16 @@ export default function StatusScreen () {
                 </button>
                 <button
                   type="button"
+                  class={feedTab() === 'combat' ? 'seg-tab active' : 'seg-tab'}
+                  onClick={() => setFeedTab('combat')}
+                >
+                  Combat
+                  <Show when={recentDeaths().length > 0}>
+                    <span class="seg-tab-badge">{recentDeaths().length}</span>
+                  </Show>
+                </button>
+                <button
+                  type="button"
                   class={feedTab() === 'logs' ? 'seg-tab active' : 'seg-tab'}
                   onClick={() => setFeedTab('logs')}
                 >
@@ -717,6 +850,58 @@ export default function StatusScreen () {
               <ul class="mini-chat-list">
                 <For each={recentChat()}>{(line) => <ChatRow line={line} />}</For>
               </ul>
+            </Show>
+          </Show>
+          <Show when={feedTab() === 'combat'}>
+            <div class="filter-chip-row combat-filter-row">
+              <button
+                type="button"
+                class={combatFilter() === 'all' ? 'filter-chip active' : 'filter-chip'}
+                onClick={() => setCombatFilter('all')}
+              >
+                All ({combatEvents().length})
+              </button>
+              <button
+                type="button"
+                class={combatFilter() === 'death' ? 'filter-chip active' : 'filter-chip'}
+                onClick={() => setCombatFilter('death')}
+              >
+                Deaths ({combatEvents().filter((e) => e.kind === 'death').length})
+              </button>
+              <button
+                type="button"
+                class={combatFilter() === 'hurt' ? 'filter-chip active' : 'filter-chip'}
+                onClick={() => setCombatFilter('hurt')}
+              >
+                Hurt ({combatEvents().filter((e) => e.kind === 'hurt' || e.kind === 'armor_hit').length})
+              </button>
+            </div>
+            <Show
+              when={filteredCombat().length}
+              fallback={<p class="empty">No combat or death events recorded yet.</p>}
+            >
+              <div class="combat-list">
+                <For each={filteredCombat()}>{(ev) => (
+                  <div class={`combat-row kind-${ev.kind}`}>
+                    <div class="combat-row-top">
+                      <span class={`combat-badge kind-${ev.kind}`}>{combatKindLabel(ev.kind)}</span>
+                      <span class="combat-time" title={formatCombatTime(ev.t)}>
+                        {formatCombatTime(ev.t)} ({formatAgo(ev.t)})
+                      </span>
+                      <button
+                        type="button"
+                        class="combat-replay-btn"
+                        title="Open 3D Entity Replay at this exact moment"
+                        onClick={() => openReplayAt(ev.t)}
+                      >
+                        <md-icon>play_arrow</md-icon>
+                        <span>Replay</span>
+                      </button>
+                    </div>
+                    <div class="combat-row-detail">{combatDetail(ev)}</div>
+                  </div>
+                )}</For>
+              </div>
             </Show>
           </Show>
           <Show when={feedTab() === 'logs'}>

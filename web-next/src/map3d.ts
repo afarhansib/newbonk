@@ -33,11 +33,21 @@ export interface ReplayTrail3D {
   points: Array<[number, number, number]>
 }
 
+export interface HotspotPin3D {
+  x: number
+  y: number
+  z: number
+  count: number
+  maxCount: number
+  label: string
+}
+
 export interface ReplayOverlay3D {
   sig: string
   entities: WorldEntity[]
   trails?: ReplayTrail3D[]
   anchor?: { x: number; y: number; z: number; dim?: string } | null
+  deathPins?: Array<{ x: number; y: number; z: number; label: string }>
 }
 
 const EYE_HEIGHT = 1.62
@@ -315,6 +325,8 @@ export class WorldMap3D {
   private spawnPinLabelText = ''
   private spawnPinGeos: THREE.BufferGeometry[] = []
   private replayOverlay: ReplayOverlay3D | null = null
+  private hotspotPins: HotspotPin3D[] = []
+  private hotspotSig = ''
   private matCache = new Map<string, THREE.Material>()
   private hitProxyMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false })
   private hoverOutline: THREE.LineSegments
@@ -720,7 +732,30 @@ export class WorldMap3D {
   setReplayOverlay (overlay: ReplayOverlay3D | null) {
     if (this.replayOverlay === overlay) return
     if (this.replayOverlay?.sig === overlay?.sig && Boolean(this.replayOverlay) === Boolean(overlay)) return
+    const prevAnchor = this.replayOverlay?.anchor || null
+    const nextAnchor = overlay?.anchor || null
+    const anchorChanged = Boolean(
+      (prevAnchor == null) !== (nextAnchor == null) ||
+      (prevAnchor && nextAnchor && (
+        prevAnchor.dim !== nextAnchor.dim ||
+        Math.hypot(prevAnchor.x - nextAnchor.x, prevAnchor.y - nextAnchor.y, prevAnchor.z - nextAnchor.z) > 16
+      ))
+    )
     this.replayOverlay = overlay
+    this.markerSig = ''
+    if (anchorChanged) {
+      this.panOffset.set(0, 0, 0)
+      this.syncTarget()
+      this.scheduleSection(this.live())
+    }
+    this.dirty = true
+  }
+
+  setHotspotOverlay (pins: HotspotPin3D[]) {
+    const sig = pins.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)},${p.z.toFixed(1)}:${p.count}`).join('|')
+    if (sig === this.hotspotSig) return
+    this.hotspotSig = sig
+    this.hotspotPins = pins
     this.markerSig = ''
     this.dirty = true
   }
@@ -751,7 +786,7 @@ export class WorldMap3D {
   }
 
   focusPoint (x: number, y: number, z: number) {
-    const base = this.live()?.self || this.replayOverlay?.anchor
+    const base = this.replayOverlay?.anchor || this.live()?.self
     this.povMode = false
     if (base) {
       this.panOffset.set(x - base.x, y - base.y, z - base.z)
@@ -885,7 +920,7 @@ export class WorldMap3D {
   }
 
   private syncTarget () {
-    const base = this.live()?.self || this.replayOverlay?.anchor
+    const base = this.replayOverlay?.anchor || this.live()?.self
     if (!base) return
     this.target.set(base.x + this.panOffset.x, base.y + this.panOffset.y, base.z + this.panOffset.z)
   }
@@ -961,7 +996,7 @@ export class WorldMap3D {
 
   private onDown = (event: PointerEvent) => {
     if (!this.active()) return
-    if ((event.target as Element).closest?.('.map-tools, .map-chat, .map-left-panels, button, input, form')) return
+    if ((event.target as Element).closest?.('.map-tools, .map-chat, .map-left-panels, .map-replay-dock, .map-replay-banner, button, input, form')) return
     if (this.povMode && this.pointerLocked) {
       this.povActionCb?.(event.button)
       return
@@ -1053,7 +1088,7 @@ export class WorldMap3D {
 
   private onWheel = (event: WheelEvent) => {
     if (!this.active()) return
-    if ((event.target as Element).closest?.('.map-chat, .map-left-panels, input')) return
+    if ((event.target as Element).closest?.('.map-chat, .map-left-panels, .map-replay-dock, .map-replay-banner, input')) return
     event.preventDefault()
     if (!this.povMode) {
       this.setDistance(this.distance * (event.deltaY > 0 ? 1.1 : 1 / 1.1))
@@ -1266,7 +1301,7 @@ export class WorldMap3D {
   private scheduleSection (state: DashState | null) {
     const replayAnchor = this.replayOverlay?.anchor || null
     const onlineSelf = state && state.status !== 'offline' ? state.self : null
-    const origin = onlineSelf || replayAnchor
+    const origin = replayAnchor || onlineSelf
     if (!origin) return
     if (Date.now() < this.sectionRetryAt) return
     const size = this.sectionSize
@@ -1277,7 +1312,7 @@ export class WorldMap3D {
     const ox = bx - half
     const oy = by - half
     const oz = bz - half
-    const dim = onlineSelf ? (state?.dimension || '') : (replayAnchor?.dim || state?.dimension || '')
+    const dim = replayAnchor ? (replayAnchor.dim || state?.dimension || '') : (state?.dimension || '')
     const placeKey = [dim, ox, oy, oz, size].join(':')
     const rev = state?.terrainRev || 0
     this.pendingX = bx
@@ -1366,6 +1401,12 @@ export class WorldMap3D {
     this.pathGroup.clear()
     this.hitMeshes.length = 0
     this.entityBounds.clear()
+  }
+
+  private addWorldLabel (x: number, y: number, z: number, text: string, color = '#ffffff'): THREE.Sprite | null {
+    const sprite = this.addLabelSprite(this.pathGroup, text, y, color)
+    if (sprite) sprite.position.set(x, y, z)
+    return sprite
   }
 
   private addLabelSprite (parent: THREE.Object3D, text: string, y: number, color = '#ffffff'): THREE.Sprite | null {
@@ -1661,6 +1702,66 @@ export class WorldMap3D {
       }
     }
 
+    if (this.replayOverlay?.entities?.length) {
+      const botEnt = this.replayOverlay.entities.find((e) => e.type === 'minecraft:player' || e.nametag === 'Bot')
+      if (botEnt) {
+        const beamMat = new THREE.MeshBasicMaterial({
+          color: 0x64ffda,
+          transparent: true,
+          opacity: 0.48,
+          depthTest: false
+        })
+        const beam = new THREE.Mesh(this.unitBox, beamMat)
+        beam.scale.set(0.22, 8.0, 0.22)
+        beam.position.set(botEnt.x, botEnt.y + 4.0, botEnt.z)
+        beam.renderOrder = 6
+        this.pathGroup.add(beam)
+        const beaconTop = new THREE.Mesh(this.unitBox, this.basicMat(0x64ffda, 0.95))
+        beaconTop.scale.set(0.42, 0.42, 0.42)
+        beaconTop.position.set(botEnt.x, botEnt.y + 2.35, botEnt.z)
+        beaconTop.rotation.set(Math.PI / 4, Math.PI / 4, 0)
+        beaconTop.renderOrder = 7
+        this.pathGroup.add(beaconTop)
+        this.addWorldLabel(botEnt.x, botEnt.y + 3.05, botEnt.z, 'Bot', '#64ffda')
+      }
+    }
+
+    if (this.replayOverlay?.deathPins?.length) {
+      for (const dp of this.replayOverlay.deathPins) {
+        const beam = new THREE.Mesh(this.unitBox, this.basicMat(0xff5252, 0.52))
+        beam.scale.set(0.28, 6.0, 0.28)
+        beam.position.set(dp.x, dp.y + 2.2, dp.z)
+        beam.renderOrder = 5
+        this.pathGroup.add(beam)
+        const mark = new THREE.Mesh(this.unitBox, this.basicMat(0xff1744, 0.95))
+        mark.scale.set(0.45, 0.45, 0.45)
+        mark.position.set(dp.x, dp.y, dp.z)
+        mark.rotation.set(Math.PI / 4, Math.PI / 4, 0)
+        mark.renderOrder = 6
+        this.pathGroup.add(mark)
+        this.addWorldLabel(dp.x, dp.y + 5.6, dp.z, dp.label, '#ff8a80')
+      }
+    }
+
+    if (this.hotspotPins.length > 0) {
+      const topLabels = 8
+      for (let i = 0; i < this.hotspotPins.length; i++) {
+        const hp = this.hotspotPins[i]
+        const ratio = Math.max(0, Math.min(1, hp.count / Math.max(1, hp.maxCount)))
+        // Cool cyan (low) -> warm amber (mid) -> blazing crimson (HSA peak)
+        const hex = ratio > 0.66 ? 0xff1744 : ratio > 0.25 ? 0xffab00 : 0x00e5ff
+        const tile = new THREE.Mesh(this.unitBox, this.basicMat(hex, 0.38 + ratio * 0.42))
+        const h = 0.16 + ratio * 1.6
+        tile.scale.set(0.92, h, 0.92)
+        tile.position.set(hp.x, hp.y + h / 2, hp.z)
+        tile.renderOrder = 4
+        this.pathGroup.add(tile)
+        if (i < topLabels) {
+          this.addWorldLabel(hp.x, hp.y + h + 0.55, hp.z, hp.label, ratio > 0.66 ? '#ff8a80' : ratio > 0.25 ? '#ffd54f' : '#80deea')
+        }
+      }
+    }
+
     const path = state.botAction?.path || []
     if (path.length && state.self) {
       const pts: THREE.Vector3[] = [new THREE.Vector3(state.self.x, state.self.y - 1.4, state.self.z)]
@@ -1683,7 +1784,7 @@ export class WorldMap3D {
       beam.scale.set(0.18, 4.5, 0.18)
       beam.position.set(home.x + 0.5, home.y + 2.25, home.z + 0.5)
       this.pathGroup.add(beam)
-      this.addLabelSprite(beam, 'Home', 0.6, '#ffd54f')
+      this.addWorldLabel(home.x + 0.5, home.y + 4.95, home.z + 0.5, 'Home', '#ffd54f')
     }
 
     if (flushPt && flushPt.dimension === (state.dimension || 'overworld')) {
@@ -1691,7 +1792,7 @@ export class WorldMap3D {
       beam.scale.set(0.18, 4.5, 0.18)
       beam.position.set(flushPt.x + 0.5, flushPt.y + 2.25, flushPt.z + 0.5)
       this.pathGroup.add(beam)
-      this.addLabelSprite(beam, 'Flush', 0.6, '#80deea')
+      this.addWorldLabel(flushPt.x + 0.5, flushPt.y + 4.95, flushPt.z + 0.5, 'Flush', '#80deea')
     }
 
     if (state.self && (this.tracerFilters.player || anyEntTracer)) {
