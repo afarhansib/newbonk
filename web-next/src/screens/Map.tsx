@@ -1475,6 +1475,13 @@ export default function MapScreen (props: { active: boolean }) {
                   </button>
                   <button
                     type="button"
+                    class={state()?.raid?.running ? 'map-area-mode on' : 'map-area-mode'}
+                    onClick={() => postAction({ action: 'raid' })}
+                  >
+                    {state()?.raid?.running ? `Stop Raid (${state()!.raid!.phase})` : 'Raid Farm'}
+                  </button>
+                  <button
+                    type="button"
                     class="map-area-mode"
                     onClick={() => postAction({ action: 'stop' })}
                   >

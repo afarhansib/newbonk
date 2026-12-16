@@ -217,4 +217,13 @@ export interface DashState {
   logs: { text: string }[]
   glyphs?: GlyphPage[]
   replay?: { recording: boolean }
+  raid?: {
+    running: boolean
+    phase: string
+    raidsCompleted: number
+    hasBadOmen: boolean
+    hasRaidOmen: boolean
+    raidBarVisible: boolean
+    activeRaidTitle: string
+  } | null
 }

@@ -11,6 +11,7 @@ const { attachClientReadyHandshake } = require('./lib/client-ready')
 const { attachWorldSync } = require('./lib/world-sync')
 const { attachAutoRespawn } = require('./lib/auto-respawn')
 const { attachAutoEat } = require('./lib/auto-eat')
+const { attachRaidFarmer } = require('./lib/raid-farmer')
 const { attachChatLog, loadVanillaLang } = require('./lib/chat-log')
 const { attachChatCommands } = require('./lib/chat-commands')
 const { attachInventory } = require('./lib/inventory')
@@ -401,7 +402,14 @@ async function connect () {
     log,
     onUpdate: (msg) => dashboard.note(`[eat] ${msg}`)
   })
-  dashboard.attach(client, { movement, inventory, autoEat, log })
+  const raidFarmer = attachRaidFarmer(client, {
+    movement,
+    inventory,
+    worldQuery: dashboard.worldQuery,
+    log,
+    onUpdate: (msg) => dashboard.note(`[raid] ${msg}`)
+  })
+  dashboard.attach(client, { movement, inventory, autoEat, raidFarmer, log })
   const reroller = attachTradeReroller(client, {
     log,
     projectRoot: __dirname,
@@ -431,6 +439,7 @@ async function connect () {
     settings,
     inventory,
     autoEat,
+    raidFarmer,
     reroller,
     afkMiner,
     hallPacker,
