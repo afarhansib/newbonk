@@ -211,6 +211,14 @@ export interface BotActionState {
   pathLabel: string
 }
 
+export interface BossBarState {
+  id: string
+  title: string
+  progress: number
+  color: string
+  overlay: number
+}
+
 export interface CombatEvent {
   id: number
   t: number
@@ -277,11 +285,15 @@ export interface DashState {
   replay?: { recording: boolean }
   raid?: {
     running: boolean
+    resuming?: boolean
+    autoResume?: boolean
     phase: string
     raidsCompleted: number
     hasBadOmen: boolean
     hasRaidOmen: boolean
     raidBarVisible: boolean
     activeRaidTitle: string
+    vineCol?: { x: number; z: number; bottomY: number; topY: number; name?: string } | null
   } | null
+  bossBars?: BossBarState[]
 }

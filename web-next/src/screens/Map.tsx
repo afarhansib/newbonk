@@ -58,6 +58,35 @@ const ORTHO_KEY = 'newbonk-map-3d-ortho'
 const ENTITY_COUNTER_KEY = 'newbonk-map-entity-counter'
 const ENTITY_RANGE_KEY = 'newbonk-map-entity-range'
 const REPLAY_PANEL_KEY = 'newbonk-map-3d-replay'
+const RAID_PANEL_KEY = 'newbonk-map-raid'
+
+const RAID_PHASES: Array<{ keys: readonly string[]; label: string }> = [
+  { keys: ['drink_potion', 'wait_omen'], label: 'Drink Omen' },
+  { keys: ['go_down'], label: 'Descend' },
+  { keys: ['wait_raid_bar'], label: 'Trigger Raid' },
+  { keys: ['go_up'], label: 'Climb Up' },
+  { keys: ['wait_victory'], label: 'Wait Victory' },
+  { keys: ['wait_victory_clear', 'wait_bar_clear'], label: 'Bar Clear' }
+]
+
+function bossBarColorKey (raw: string): string {
+  const c = String(raw || '').toLowerCase()
+  if (c === '1' || c.includes('blue')) return 'blue'
+  if (c === '2' || c.includes('red')) return 'red'
+  if (c === '3' || c.includes('green')) return 'green'
+  if (c === '4' || c.includes('yellow')) return 'yellow'
+  if (c === '5' || c.includes('purple')) return 'purple'
+  if (c === '6' || c.includes('white')) return 'white'
+  return 'pink'
+}
+
+function bossBarNotches (overlay: number): number {
+  if (overlay === 1) return 6
+  if (overlay === 2) return 10
+  if (overlay === 3) return 12
+  if (overlay === 4) return 20
+  return 0
+}
 
 function formatClock (ms: number): string {
   const d = new Date(ms)
@@ -340,6 +369,7 @@ export default function MapScreen (props: { active: boolean }) {
   const [clockNow, setClockNow] = createSignal(Date.now())
   const [counterRange, setCounterRange] = createSignal<CounterRange>(loadCounterRange())
   const [showHands, setShowHands] = createSignal(sessionStorage.getItem(HANDS_KEY) === '1')
+  const [showRaidPanel, setShowRaidPanel] = createSignal(sessionStorage.getItem(RAID_PANEL_KEY) === '1')
   const [clickAction, setClickAction] = createSignal<ClickAction>('inspect')
   const [handStatus, setHandStatus] = createSignal('')
   const [handError, setHandError] = createSignal('')
@@ -1856,6 +1886,16 @@ export default function MapScreen (props: { active: boolean }) {
             }}
           />
           <ToolBtn
+            icon="raid"
+            label={showRaidPanel() ? 'Hide raid farm menu' : 'Raid farm menu'}
+            active={showRaidPanel() || Boolean(state()?.raid?.running)}
+            onClick={() => {
+              const next = !showRaidPanel()
+              setShowRaidPanel(next)
+              sessionStorage.setItem(RAID_PANEL_KEY, next ? '1' : '0')
+            }}
+          />
+          <ToolBtn
             icon="entity-counter"
             label={showEntityCounter() ? 'Hide entity counter' : 'Show entity counter'}
             active={showEntityCounter()}
@@ -1993,7 +2033,7 @@ export default function MapScreen (props: { active: boolean }) {
             </div>
           )}
         </Show>
-        <Show when={showHands() || showEntityCounter() || (mode() === '3d' && (show3dPanel() || showSpawnArea() || showReplayPanel() || Boolean(liveInspected()))) || (mode() === '2d' && (selectOn() || showStructures()))}>
+        <Show when={showHands() || showRaidPanel() || showEntityCounter() || (mode() === '3d' && (show3dPanel() || showSpawnArea() || showReplayPanel() || Boolean(liveInspected()))) || (mode() === '2d' && (selectOn() || showStructures()))}>
           <div class="map-left-panels" onPointerDown={(event) => event.stopPropagation()}>
             <Show when={showHands()}>
               <div class="map-controls">
@@ -2088,13 +2128,6 @@ export default function MapScreen (props: { active: boolean }) {
                   </button>
                   <button
                     type="button"
-                    class={state()?.raid?.running ? 'map-area-mode on' : 'map-area-mode'}
-                    onClick={() => postAction({ action: 'raid' })}
-                  >
-                    {state()?.raid?.running ? `Stop Raid (${state()!.raid!.phase})` : 'Raid Farm'}
-                  </button>
-                  <button
-                    type="button"
                     class="map-area-mode"
                     onClick={() => postAction({ action: 'stop' })}
                   >
@@ -2163,6 +2196,113 @@ export default function MapScreen (props: { active: boolean }) {
                 </Show>
                 <Show when={handStatus()}><p class="map-area-hint">{handStatus()}</p></Show>
                 <Show when={handError()}><p class="error">{handError()}</p></Show>
+              </div>
+            </Show>
+            <Show when={showRaidPanel()}>
+              <div class="map-raid-panel">
+                <div class="map-replay-header">
+                  <div class="map-replay-title-group">
+                    <span class={state()?.raid?.running ? 'map-replay-dot live' : 'map-replay-dot'} />
+                    <div class="map-replay-title-col">
+                      <p class="map-area-label">Raid Farm</p>
+                      <span class="map-replay-subtitle">
+                        {state()?.raid?.resuming
+                          ? 'Auto-resuming (waiting for chunks)...'
+                          : state()?.raid?.running
+                            ? `Phase: ${state()!.raid!.phase} · Auto-resume ON`
+                            : 'Stand on ledge next to vines'}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    class="map-icon-btn"
+                    aria-label="Close raid farm menu"
+                    onClick={() => { setShowRaidPanel(false); sessionStorage.setItem(RAID_PANEL_KEY, '0') }}
+                  >
+                    <md-icon>close</md-icon>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  class={state()?.raid?.running ? 'map-raid-cta running' : 'map-raid-cta'}
+                  disabled={state()?.status !== 'online'}
+                  onClick={() => postAction({ action: 'raid' })}
+                >
+                  <md-icon>{state()?.raid?.running ? 'stop_circle' : 'shield'}</md-icon>
+                  <span>{state()?.raid?.running ? 'Stop Raid Farm' : 'Start Raid Farm'}</span>
+                </button>
+
+                <div class="map-raid-grid">
+                  <div class="map-kpi-card">
+                    <span class="map-kpi-lbl">Raids Done</span>
+                    <strong class="map-kpi-val ok">{state()?.raid?.raidsCompleted ?? 0}</strong>
+                  </div>
+                  <div class="map-kpi-card">
+                    <span class="map-kpi-lbl">Omen</span>
+                    <strong class="map-kpi-val">
+                      {state()?.raid?.hasRaidOmen
+                        ? 'Raid Omen'
+                        : state()?.raid?.hasBadOmen
+                          ? 'Bad Omen'
+                          : 'None'}
+                    </strong>
+                  </div>
+                  <div class="map-kpi-card">
+                    <span class="map-kpi-lbl">Boss Bar</span>
+                    <strong class="map-kpi-val map-raid-trunc" title={state()?.raid?.activeRaidTitle || 'None'}>
+                      {state()?.raid?.raidBarVisible ? (state()?.raid?.activeRaidTitle || 'Active') : 'None'}
+                    </strong>
+                  </div>
+                  <div class="map-kpi-card">
+                    <span class="map-kpi-lbl">Vines</span>
+                    <strong class="map-kpi-val">
+                      {state()?.raid?.vineCol
+                        ? `Y ${state()!.raid!.vineCol!.bottomY}→${state()!.raid!.vineCol!.topY}`
+                        : 'Auto (≤4b)'}
+                    </strong>
+                  </div>
+                </div>
+
+                <div class="map-raid-steps">
+                  <For each={RAID_PHASES}>{(step) => {
+                    const isActive = () => Boolean(state()?.raid?.running && step.keys.includes(state()?.raid?.phase || ''))
+                    return (
+                      <span class={isActive() ? 'map-raid-step active' : 'map-raid-step'}>
+                        {step.label}
+                      </span>
+                    )
+                  }}</For>
+                </div>
+
+                <div class="map-raid-helpers">
+                  <button
+                    type="button"
+                    class="map-icon-chip"
+                    disabled={state()?.status !== 'online'}
+                    onClick={() => postAction({ action: 'equip_armor' })}
+                  >
+                    <md-icon>checkroom</md-icon>
+                    <span>Equip Armor</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="map-icon-chip"
+                    disabled={state()?.status !== 'online'}
+                    onClick={() => postAction({ action: 'throw_trident' })}
+                  >
+                    <md-icon>call_made</md-icon>
+                    <span>Throw Trident</span>
+                  </button>
+                </div>
+
+                <Show when={handStatus()}>
+                  <p class="map-area-hint">{handStatus()}</p>
+                </Show>
+                <Show when={handError()}>
+                  <p class="error">{handError()}</p>
+                </Show>
               </div>
             </Show>
             <Show when={showEntityCounter()}>
@@ -3693,6 +3833,38 @@ export default function MapScreen (props: { active: boolean }) {
               : 'POV Mode · Click map to lock cursor (or drag to look around)'}
           </p>
         </Show>
+        {/* Live In-Game Boss Bar HUD (Raid, Wither, Dragon, etc.) */}
+        <Show when={!replayData() && (state()?.bossBars?.length || 0) > 0}>
+          <div class="map-bossbars" aria-live="polite">
+            <For each={state()!.bossBars!}>{(bar) => {
+              const pct = () => Math.max(0, Math.min(100, Math.round((bar.progress ?? 0) * 1000) / 10))
+              const isVictory = () => /victory|win/i.test(bar.title || '')
+              const colorKey = () => bossBarColorKey(bar.color)
+              const notches = () => bossBarNotches(bar.overlay)
+              return (
+                <div class={isVictory() ? 'map-bossbar victory' : 'map-bossbar'}>
+                  <div class="map-bossbar-title">{bar.title}</div>
+                  <div class={`map-bossbar-track color-${colorKey()}`}>
+                    <div
+                      class="map-bossbar-fill"
+                      style={{ width: `${pct()}%` }}
+                    />
+                    <Show when={notches() > 0}>
+                      <div
+                        class="map-bossbar-notches"
+                        style={{ 'grid-template-columns': `repeat(${notches()}, 1fr)` }}
+                        aria-hidden="true"
+                      >
+                        <For each={Array.from({ length: notches() })}>{() => <span />}</For>
+                      </div>
+                    </Show>
+                  </div>
+                </div>
+              )
+            }}</For>
+          </div>
+        </Show>
+
         {/* Top-Center Replay Mode Banner */}
         <Show when={mode() === '3d' && replayData()}>
           {(d) => (

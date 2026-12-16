@@ -31,6 +31,7 @@ const ICONS = {
   'spawn-area': 'track_changes',
   layers: 'layers',
   gamepad: 'sports_esports',
+  raid: 'shield',
   home_pin: 'home_pin',
   follow: 'directions_walk',
   mine: 'hardware',
