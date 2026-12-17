@@ -7,7 +7,7 @@ import { api } from '../api'
 import AboutDialog from '../components/AboutDialog'
 import CardTitle from '../components/CardTitle'
 import { submitFormOnEnter } from '../form-enter'
-import { pixelChat, setPixelChat } from '../prefs'
+import { pixelChat, setPixelChat, setThemeMode, themeMode, type ThemeMode } from '../prefs'
 import { postJson, state, token } from '../store'
 
 interface ServerProfile {
@@ -487,6 +487,28 @@ export default function SettingsScreen () {
 
       <md-filled-card class="card">
         <CardTitle title="Display" />
+        <div class="setting-toggle">
+          <span>
+            <strong>Theme</strong>
+            <span class="muted">Follow system preference or force light/dark mode.</span>
+          </span>
+          <div class="seg-group" role="tablist" aria-label="Color theme">
+            <For each={[
+              { id: 'system' as ThemeMode, label: 'System' },
+              { id: 'light' as ThemeMode, label: 'Light' },
+              { id: 'dark' as ThemeMode, label: 'Dark' }
+            ]}>{(opt) => (
+              <button
+                type="button"
+                role="tab"
+                class={themeMode() === opt.id ? 'seg-btn active' : 'seg-btn'}
+                onClick={() => setThemeMode(opt.id)}
+              >
+                {opt.label}
+              </button>
+            )}</For>
+          </div>
+        </div>
         <label class="setting-toggle">
           <span>
             <strong>Pixel font for chat</strong>
