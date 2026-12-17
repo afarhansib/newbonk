@@ -4096,14 +4096,69 @@ md-list {
 
 /* ---- Dedicated Raid Farm Phase Timeline & Analysis Screen ---- */
 .raids-screen {
+  width: 100%;
+}
+
+.raids-screen .card {
+  margin-bottom: 0;
+}
+
+.raids-picker-card {
+  max-width: 380px;
+}
+
+.raids-effects-section {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 14px 16px 28px;
-  max-width: 1440px;
-  margin: 0 auto;
-  width: 100%;
-  box-sizing: border-box;
+  gap: 6px;
+}
+
+.status-effects-wrap {
+  margin-top: 10px;
+}
+
+.effects-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.effects-empty {
+  font-size: 0.76rem;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.effect-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.effect-pill md-icon {
+  --md-icon-size: 15px;
+  font-size: 15px;
+}
+
+.effect-pill.cat-omen {
+  background: color-mix(in srgb, #b388ff 24%, var(--md-sys-color-surface-container-highest));
+  color: #e2d1ff;
+}
+
+.effect-pill.cat-harmful {
+  background: color-mix(in srgb, var(--md-sys-color-error-container, #93000a) 55%, var(--md-sys-color-surface-container-highest));
+  color: var(--md-sys-color-on-error-container, #ffdad6);
+}
+
+.effect-pill-time {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+  font-weight: 700;
 }
 
 .raids-header-card,
@@ -4241,11 +4296,13 @@ md-list {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 14px 16px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--md-sys-color-surface-container-low);
 }
 
 .raids-kpi-tile.warn-tone {
-  background: color-mix(in srgb, #f6b756 14%, var(--md-sys-color-surface-container-highest));
+  background: color-mix(in srgb, #f6b756 14%, var(--md-sys-color-surface-container-low));
 }
 
 .raids-kpi-label {
@@ -4593,10 +4650,337 @@ md-list {
 }
 
 @media (max-width: 560px) {
-  .raids-screen {
-    padding: 10px 10px 84px;
-  }
   .raids-kpi-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---- Live Raid Command Center: Boss Bar, Stopwatch & Y-Level Shaft ---- */
+.raids-live-card {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+}
+
+.raids-monitor-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(240px, 1fr);
+  gap: 14px;
+  align-items: stretch;
+}
+
+.raids-monitor-left {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.raids-bossbar-box {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--md-sys-color-surface-container-lowest);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 55%, transparent);
+}
+
+.raids-bossbar-idle {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  opacity: 0.68;
+}
+
+.raids-bossbar-idle-head,
+.raids-bossbar-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  font-size: 0.74rem;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.raids-bossbar-pct {
+  font-size: 0.76rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-sys-color-on-surface-variant);
+  flex-shrink: 0;
+}
+
+.raids-bossbars-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.raids-stopwatch-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--md-sys-color-surface-container-low);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 45%, transparent);
+}
+
+.raids-stopwatch-box.warn-tone {
+  background: color-mix(in srgb, #f6b756 12%, var(--md-sys-color-surface-container-low));
+}
+
+.raids-stopwatch-idle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.84rem;
+}
+
+.raids-stopwatch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.raids-stopwatch-name,
+.raids-stopwatch-clocks {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.raids-live-timer {
+  font-size: 1.12rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-sys-color-on-surface);
+}
+
+.raids-usual-hint {
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.raids-phase-dot.pulse {
+  box-shadow: 0 0 0 4px rgba(137, 215, 166, 0.22);
+}
+
+.raids-stepper {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.raids-step-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  background: var(--md-sys-color-surface-container-lowest);
+  color: var(--md-sys-color-on-surface-variant);
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.raids-step-pill.active {
+  font-weight: 700;
+}
+
+.raids-vitals-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.raids-vital-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--md-sys-color-surface-container-lowest);
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.raids-vital-pill strong {
+  color: var(--md-sys-color-on-surface);
+}
+
+.raids-vital-pill.warn-tone {
+  background: color-mix(in srgb, #f6b756 18%, var(--md-sys-color-surface-container-lowest));
+}
+
+.raids-vital-pill md-icon {
+  --md-icon-size: 15px;
+  font-size: 15px;
+  color: var(--md-sys-color-primary);
+}
+
+/* Vertical Y-Level Shaft Visualizer */
+.raids-shaft-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--md-sys-color-surface-container-lowest);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 55%, transparent);
+}
+
+.raids-shaft-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.raids-shaft-zone {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--md-sys-color-primary);
+}
+
+.raids-shaft-body {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: stretch;
+  min-height: 132px;
+}
+
+.raids-shaft-canvas {
+  position: relative;
+  width: 100%;
+  min-height: 132px;
+  border-radius: 10px;
+  background:
+    repeating-linear-gradient(
+      to top,
+      color-mix(in srgb, var(--md-sys-color-outline-variant) 16%, transparent) 0,
+      color-mix(in srgb, var(--md-sys-color-outline-variant) 16%, transparent) 1px,
+      transparent 1px,
+      transparent 22px
+    ),
+    var(--md-sys-color-surface-container-low);
+  overflow: hidden;
+}
+
+.raids-shaft-vine {
+  position: absolute;
+  left: 34%;
+  width: 8px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: repeating-linear-gradient(
+    to top,
+    #26a69a 0,
+    #26a69a 6px,
+    #4db6ac 6px,
+    #4db6ac 12px
+  );
+  opacity: 0.72;
+}
+
+.raids-shaft-level {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  height: 2px;
+  transform: translateY(50%);
+  pointer-events: none;
+}
+
+.raids-shaft-level.ledge {
+  background: color-mix(in srgb, var(--md-sys-color-primary) 55%, transparent);
+}
+
+.raids-shaft-level.trigger {
+  background: color-mix(in srgb, #f06292 60%, transparent);
+}
+
+.raids-shaft-tag {
+  position: absolute;
+  right: 2px;
+  bottom: 4px;
+  font-size: 0.66rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-sys-color-on-surface-variant);
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-lowest) 85%, transparent);
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.raids-shaft-bot {
+  position: absolute;
+  left: 34%;
+  transform: translate(-10px, 50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: bottom 180ms ease-out;
+  z-index: 3;
+}
+
+.raids-shaft-bot-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: #64ffda;
+  border: 2px solid #0d1f1c;
+  box-shadow: 0 0 10px rgba(100, 255, 218, 0.75);
+  flex-shrink: 0;
+}
+
+.raids-shaft-bot-lbl {
+  font-size: 0.7rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  white-space: nowrap;
+}
+
+.raids-shaft-coords {
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-sys-color-on-surface-variant);
+  text-align: center;
+}
+
+.raids-timeline-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.raids-ribbon-seg.live-seg {
+  opacity: 1;
+  box-shadow: inset -2px 0 0 rgba(255, 255, 255, 0.75);
+}
+
+.raids-ribbon-now {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 2.5px;
+  background: var(--md-sys-color-primary);
+  box-shadow: 0 0 8px var(--md-sys-color-primary);
+  pointer-events: none;
+  z-index: 4;
+}
+
+@media (max-width: 960px) {
+  .raids-monitor-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }

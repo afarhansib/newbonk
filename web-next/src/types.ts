@@ -301,6 +301,17 @@ export interface RaidHistoryPayload {
   segments: RaidTimelineSegment[]
 }
 
+export interface PlayerEffectState {
+  id: number
+  name: string
+  category: 'beneficial' | 'harmful' | 'omen' | string
+  amplifier: number
+  durationTicks: number
+  startedAt: number
+  expiresAt: number | null
+  infinite: boolean
+}
+
 export interface BossBarState {
   id: string
   title: string
@@ -378,12 +389,16 @@ export interface DashState {
     resuming?: boolean
     autoResume?: boolean
     phase: string
+    phaseStartedAt?: number | null
+    cycleStartedAt?: number | null
     raidsCompleted: number
     hasBadOmen: boolean
     hasRaidOmen: boolean
     raidBarVisible: boolean
     activeRaidTitle: string
+    startLedge?: { x: number; y: number; z: number } | null
     vineCol?: { x: number; z: number; bottomY: number; topY: number; name?: string } | null
   } | null
   bossBars?: BossBarState[]
+  effects?: PlayerEffectState[]
 }

@@ -5,6 +5,7 @@ import ChatRow from '../components/ChatRow'
 import ItemIcon from '../components/ItemIcon'
 import NavIcon from '../components/NavIcon'
 import PixelPin from '../components/PixelPin'
+import PlayerEffectsStrip from '../components/PlayerEffectsStrip'
 import { postJson, sessionText, state } from '../store'
 import type { CombatEvent, EntityCategory, InventorySlot, Player, SavedPoint } from '../types'
 
@@ -460,6 +461,12 @@ export default function StatusScreen () {
               aria-label="Hunger"
             />
           </div>
+
+          <Show when={online() && (state()?.effects?.length || 0) > 0}>
+            <div class="status-effects-wrap">
+              <PlayerEffectsStrip effects={state()?.effects} />
+            </div>
+          </Show>
 
           <Show when={online()}>
             <div class="activity-bar">
