@@ -27,7 +27,8 @@ const MOBILE_PRIMARY: BarDestination[] = [
   { id: 'more', label: 'More', icon: 'more' }
 ]
 
-const MOBILE_MORE_ITEMS: Array<{ id: Screen; label: string; icon: 'trades' | 'skins' | 'fleet' | 'settings' }> = [
+const MOBILE_MORE_ITEMS: Array<{ id: Screen; label: string; icon: 'raids' | 'trades' | 'skins' | 'fleet' | 'settings' }> = [
+  { id: 'raids', label: 'Raids', icon: 'raids' },
   { id: 'trades', label: 'Trades', icon: 'trades' },
   { id: 'skins', label: 'Skins', icon: 'skins' },
   { id: 'fleet', label: 'Fleet', icon: 'fleet' },

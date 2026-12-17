@@ -406,6 +406,7 @@ async function connect () {
     movement,
     inventory,
     worldQuery: dashboard.worldQuery,
+    raidHistory: dashboard.raidHistory,
     projectRoot: __dirname,
     log,
     onUpdate: (msg) => dashboard.note(`[raid] ${msg}`)

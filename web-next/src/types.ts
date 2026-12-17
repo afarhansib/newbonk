@@ -211,6 +211,96 @@ export interface BotActionState {
   pathLabel: string
 }
 
+export interface RaidPhaseStat {
+  phase: string
+  label: string
+  count: number
+  totalMs: number
+  rawTotalMs: number
+  avgMs: number
+  medianMs: number
+  p90Ms: number
+  minMs: number
+  maxMs: number
+  usualMs: number
+  slowThresholdMs: number
+  anomalyCount: number
+  sharePct: number
+}
+
+export interface RaidPhaseAnomaly {
+  id: number
+  cycleId: number | null
+  raidNum: number | null
+  phase: string
+  label: string
+  startT: number
+  endT: number
+  durationMs: number
+  usualMs: number
+  ratio: number
+  outcome: string
+  detail: string | null
+}
+
+export interface RaidTimelineSegment {
+  id: number
+  cycleId: number | null
+  raidNum: number | null
+  phase: string
+  label: string
+  startT: number
+  endT: number
+  rawStartT: number
+  rawEndT: number
+  durationMs: number
+  usualMs: number
+  isCurrent: boolean
+  isAnomaly: boolean
+  outcome: string
+  detail: string | null
+}
+
+export interface RaidCycleRecord {
+  id: number
+  raidNum: number | null
+  startT: number
+  endT: number | null
+  durationMs: number
+  status: string
+  phases: Array<{
+    phase: string
+    label: string
+    durationMs: number
+    isAnomaly: boolean
+  }>
+}
+
+export interface RaidHistoryPayload {
+  from: number
+  to: number
+  bounds: {
+    oldestT: number | null
+    newestT: number | null
+    totalRaids: number
+  }
+  summary: {
+    raidsCompleted: number
+    raidsPerHour: number
+    avgCycleMs: number
+    medianCycleMs: number
+    minCycleMs: number
+    maxCycleMs: number
+    activeMs: number
+    dutyPct: number
+    anomalyCount: number
+  }
+  phaseStats: RaidPhaseStat[]
+  anomalies: RaidPhaseAnomaly[]
+  cycles: RaidCycleRecord[]
+  segments: RaidTimelineSegment[]
+}
+
 export interface BossBarState {
   id: string
   title: string

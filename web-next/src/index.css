@@ -4093,3 +4093,510 @@ md-list {
     font-size: 0.78rem;
   }
 }
+
+/* ---- Dedicated Raid Farm Phase Timeline & Analysis Screen ---- */
+.raids-screen {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 16px 28px;
+  max-width: 1440px;
+  margin: 0 auto;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.raids-header-card,
+.raids-timeline-card,
+.raids-phase-card,
+.raids-right-card {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+
+.raids-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.raids-live-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.raids-live-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.raids-live-sub,
+.raids-card-sub {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.raids-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.raids-clear-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--md-sys-color-error-container, #93000a) 35%, var(--md-sys-color-surface-container-high));
+  font-size: 0.74rem;
+}
+
+.raids-period-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.raids-presets-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.raids-range-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.raids-viewing-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 70%, transparent);
+  background: var(--md-sys-color-surface-container-lowest);
+  color: var(--md-sys-color-on-surface);
+  font-size: 0.76rem;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.raids-viewing-btn:hover {
+  background: var(--md-sys-color-surface-container-highest);
+}
+
+.raids-viewing-btn md-icon {
+  --md-icon-size: 16px;
+  font-size: 16px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.raids-total-db {
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.raids-picker-popover {
+  max-width: 360px;
+  padding: 12px;
+  border-radius: 16px;
+  background: var(--md-sys-color-surface-container-high);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 70%, transparent);
+}
+
+.raids-notice {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--md-sys-color-primary);
+}
+
+.raids-kpi-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.raids-kpi-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+}
+
+.raids-kpi-tile.warn-tone {
+  background: color-mix(in srgb, #f6b756 14%, var(--md-sys-color-surface-container-highest));
+}
+
+.raids-kpi-label {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.raids-kpi-num {
+  font-size: 1.4rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-sys-color-on-surface);
+  line-height: 1.15;
+}
+
+.raids-kpi-num.primary {
+  color: var(--md-sys-color-primary);
+}
+
+.raids-kpi-num.warn {
+  color: #f6b756;
+}
+
+.raids-kpi-sub {
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.raids-timeline-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.raids-legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.raids-legend-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 65%, transparent);
+  background: var(--md-sys-color-surface-container-lowest);
+  color: var(--md-sys-color-on-surface);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.raids-legend-chip.on {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  border-color: transparent;
+}
+
+.raids-phase-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.raids-ribbon-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.raids-ribbon-track {
+  position: relative;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--md-sys-color-surface-container-lowest);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 55%, transparent);
+  overflow: hidden;
+}
+
+.raids-ribbon-seg {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  min-width: 2px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  cursor: pointer;
+  opacity: 0.9;
+  transition: opacity 120ms ease, top 120ms ease, bottom 120ms ease;
+}
+
+.raids-ribbon-seg:hover,
+.raids-ribbon-seg.selected {
+  opacity: 1;
+  top: 1px;
+  bottom: 1px;
+  z-index: 3;
+  outline: 1.5px solid var(--md-sys-color-on-surface);
+}
+
+.raids-ribbon-seg.dimmed {
+  opacity: 0.16;
+}
+
+.raids-ribbon-seg.anomaly {
+  box-shadow: inset 0 -3px 0 #ff5252;
+}
+
+.raids-axis {
+  position: relative;
+  height: 16px;
+}
+
+.raids-axis-tick {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-sys-color-on-surface-variant);
+  white-space: nowrap;
+}
+
+.raids-axis-tick:first-child {
+  transform: none;
+}
+
+.raids-axis-tick:last-child {
+  transform: translateX(-100%);
+}
+
+.raids-seg-inspector {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--md-sys-color-surface-container-low);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 55%, transparent);
+}
+
+.raids-seg-inspector.warn-tone {
+  background: color-mix(in srgb, #f6b756 12%, var(--md-sys-color-surface-container-low));
+}
+
+.raids-seg-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.82rem;
+}
+
+.raids-seg-dur {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: var(--md-sys-color-primary);
+}
+
+.raids-seg-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.raids-analysis-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.raids-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.raids-card-meta {
+  font-size: 0.74rem;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.raids-phase-table,
+.raids-scroll-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.raids-scroll-list {
+  max-height: 420px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.raids-phase-row,
+.raids-item-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface);
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.raids-phase-row:hover,
+.raids-item-card:hover {
+  background: var(--md-sys-color-surface-container-highest);
+}
+
+.raids-phase-row.active,
+.raids-item-card.selected {
+  border-color: var(--md-sys-color-primary);
+  background: color-mix(in srgb, var(--md-sys-color-primary-container) 32%, var(--md-sys-color-surface-container-low));
+}
+
+.raids-item-card.warn-tone {
+  background: color-mix(in srgb, #f6b756 11%, var(--md-sys-color-surface-container-low));
+}
+
+.raids-phase-row-top,
+.raids-item-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+}
+
+.raids-phase-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-right: auto;
+}
+
+.raids-phase-count {
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.raids-phase-metrics {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.raids-phase-share {
+  font-size: 0.74rem;
+  color: var(--md-sys-color-on-surface-variant);
+  min-width: 38px;
+  text-align: right;
+}
+
+.raids-phase-bar-track {
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--md-sys-color-outline-variant) 35%, transparent);
+  overflow: hidden;
+}
+
+.raids-phase-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+
+.raids-phase-row-sub,
+.raids-item-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.raids-item-clock {
+  margin-left: auto;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.raids-status-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  background: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.raids-status-pill.victory {
+  background: color-mix(in srgb, var(--md-sys-color-primary-container) 75%, transparent);
+  color: var(--md-sys-color-on-primary-container);
+}
+
+.raids-cycle-stack {
+  display: flex;
+  height: 7px;
+  border-radius: 999px;
+  overflow: hidden;
+  gap: 1px;
+  background: var(--md-sys-color-surface-container-lowest);
+}
+
+@media (max-width: 960px) {
+  .raids-kpi-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .raids-analysis-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 560px) {
+  .raids-screen {
+    padding: 10px 10px 84px;
+  }
+  .raids-kpi-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

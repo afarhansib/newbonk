@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from 'solid-js'
-import { useSearchParams } from '@solidjs/router'
+import { useNavigate, useSearchParams } from '@solidjs/router'
 import { api } from '../api'
 import ChatRow from '../components/ChatRow'
 import DateTimeRangePicker from '../components/DateTimeRangePicker'
@@ -280,6 +280,7 @@ export default function MapScreen (props: { active: boolean }) {
   let canvas3d: HTMLCanvasElement | undefined
   let map: WorldMap | undefined
   let map3d: WorldMap3D | undefined
+  const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const [mode, setMode] = createSignal<MapMode>(loadMode())
   const [showSim, setShowSim] = createSignal(sessionStorage.getItem(SIM_KEY) === '1')
@@ -2277,6 +2278,14 @@ export default function MapScreen (props: { active: boolean }) {
                 </div>
 
                 <div class="map-raid-helpers">
+                  <button
+                    type="button"
+                    class="map-icon-chip primary"
+                    onClick={() => navigate('/raids')}
+                  >
+                    <md-icon>analytics</md-icon>
+                    <span>Timeline &amp; Analysis</span>
+                  </button>
                   <button
                     type="button"
                     class="map-icon-chip"

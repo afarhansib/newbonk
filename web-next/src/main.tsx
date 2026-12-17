@@ -4,6 +4,7 @@ import App from './App'
 import ChatScreen from './screens/Chat'
 import FleetScreen from './screens/Fleet'
 import MapScreen from './screens/Map'
+import RaidsScreen from './screens/Raids'
 import SettingsScreen from './screens/Settings'
 import SkinsScreen from './screens/Skins'
 import StatusScreen from './screens/Status'
@@ -18,6 +19,7 @@ if (root) {
       <Route path="/status" component={StatusScreen} />
       <Route path="/map" component={() => <MapScreen active />} />
       <Route path="/chat" component={ChatScreen} />
+      <Route path="/raids" component={RaidsScreen} />
       <Route path="/trades" component={TradesScreen} />
       <Route path="/skins" component={SkinsScreen} />
       <Route path="/fleet" component={FleetScreen} />

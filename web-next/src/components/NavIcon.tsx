@@ -4,6 +4,7 @@ const ICONS = {
   status: 'home',
   map: 'map',
   chat: 'chat',
+  raids: 'shield',
   trades: 'menu_book',
   skins: 'checkroom',
   fleet: 'hub',
