@@ -4,7 +4,7 @@ import { api } from '../api'
 import CardTitle from '../components/CardTitle'
 import DateTimeRangePicker from '../components/DateTimeRangePicker'
 import PlayerEffectsStrip from '../components/PlayerEffectsStrip'
-import { activeBot, postJson, state, token } from '../store'
+import { activeBot, postJson, resyncNow, resyncing, state, token } from '../store'
 import type { RaidCycleRecord, RaidHistoryPayload, RaidPhaseAnomaly, RaidTimelineSegment } from '../types'
 
 const PERIOD_PRESETS = [
@@ -147,9 +147,45 @@ export default function RaidsScreen () {
   const [nowMs, setNowMs] = createSignal(Date.now())
   const [localPhaseStart, setLocalPhaseStart] = createSignal<number | null>(null)
 
+  // Smooth 250ms live ticker + mobile wake/sleep recovery
   createEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 250)
-    onCleanup(() => window.clearInterval(id))
+    let prevTick = Date.now()
+    const id = window.setInterval(() => {
+      const t = Date.now()
+      const jumped = t - prevTick > 5000
+      prevTick = t
+      setNowMs(t)
+      if (jumped && document.visibilityState === 'visible') {
+        void resyncNow({ reopenStream: true }).then(() => {
+          if (customRange() == null && token()) void loadHistory(true)
+        })
+      }
+    }, 250)
+
+    const onWake = () => {
+      if (document.visibilityState !== 'visible') return
+      setNowMs(Date.now())
+      void resyncNow({ reopenStream: true }).then(() => {
+        if (customRange() == null && token()) void loadHistory(true)
+      })
+    }
+    const onPageShow = () => {
+      setNowMs(Date.now())
+      void resyncNow({ reopenStream: true }).then(() => {
+        if (customRange() == null && token()) void loadHistory(true)
+      })
+    }
+
+    document.addEventListener('visibilitychange', onWake)
+    window.addEventListener('pageshow', onPageShow)
+    window.addEventListener('online', onPageShow)
+
+    onCleanup(() => {
+      window.clearInterval(id)
+      document.removeEventListener('visibilitychange', onWake)
+      window.removeEventListener('pageshow', onPageShow)
+      window.removeEventListener('online', onPageShow)
+    })
   })
 
   async function loadHistory (silent = false) {
@@ -611,19 +647,21 @@ export default function RaidsScreen () {
       <div class="trades-grid">
         {/* Full-Width Live Monitor Card (Boss Bar + Phase Stopwatch + Effects + Y-Level Shaft) */}
         <md-filled-card class="card trades-wide raids-live-card">
-          <Show when={busy()}>
+          <Show when={busy() || resyncing()}>
             <md-linear-progress indeterminate class="map-replay-progress" />
           </Show>
           <CardTitle
             title="Live Raid Monitor"
             meta={
-              state()?.raid?.resuming
-                ? 'Auto-resuming...'
-                : state()?.raid?.running
-                  ? `Running · Auto-resume ON · ${state()!.raid!.raidsCompleted} done`
-                  : state()?.status === 'online'
-                    ? 'Idle'
-                    : 'Offline (SQLite history)'
+              resyncing()
+                ? 'Syncing...'
+                : state()?.raid?.resuming
+                  ? 'Auto-resuming...'
+                  : state()?.raid?.running
+                    ? `Running · Auto-resume ON · ${state()!.raid!.raidsCompleted} done`
+                    : state()?.status === 'online'
+                      ? 'Idle'
+                      : 'Offline (SQLite history)'
             }
           />
 

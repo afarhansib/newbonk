@@ -9,12 +9,57 @@ const [state, setState] = createSignal<DashState | null>(null)
 const [lockError, setLockError] = createSignal('')
 const [unlocked, setUnlocked] = createSignal(false)
 const [now, setNow] = createSignal(Date.now())
+const [lastSyncAt, setLastSyncAt] = createSignal(0)
+const [resyncing, setResyncing] = createSignal(false)
 
 let source: EventSource | null = null
+let lastResyncAttempt = 0
+let lastTickAt = Date.now()
 
-setInterval(() => setNow(Date.now()), 1000)
+setInterval(() => {
+  const t = Date.now()
+  const jumped = t - lastTickAt > 5000
+  lastTickAt = t
+  setNow(t)
+  if (!unlocked()) return
+  if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
+  const stale = lastSyncAt() > 0 && (t - lastSyncAt() > 25_000)
+  if (jumped || stale) {
+    void resyncNow({ reopenStream: true })
+  }
+}, 1000)
 
-export { token, activeBot, state, lockError, unlocked, now }
+export { token, activeBot, state, lockError, unlocked, now, lastSyncAt, resyncing }
+
+export async function resyncNow ({ reopenStream = false } = {}) {
+  if (!unlocked()) return
+  const t = Date.now()
+  if (t - lastResyncAttempt < 1200) return
+  lastResyncAttempt = t
+  setResyncing(true)
+  try {
+    const snap = await api<DashState>(token(), '/api/state')
+    setState(snap)
+    setLastSyncAt(Date.now())
+  } catch { /* ignore transient offline errors */ } finally {
+    setResyncing(false)
+  }
+  const deadStream = !source || source.readyState === EventSource.CLOSED || (Date.now() - lastSyncAt() > 8000)
+  if (reopenStream || deadStream) {
+    openStream()
+  }
+}
+
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  const onWake = () => {
+    if (document.visibilityState === 'visible') {
+      void resyncNow({ reopenStream: true })
+    }
+  }
+  document.addEventListener('visibilitychange', onWake)
+  window.addEventListener('pageshow', () => { void resyncNow({ reopenStream: true }) })
+  window.addEventListener('online', () => { void resyncNow({ reopenStream: true }) })
+}
 
 export async function selectBot (id: string) {
   const next = id || 'main'
@@ -24,6 +69,7 @@ export async function selectBot (id: string) {
   try {
     const snap = await api<DashState>(token(), '/api/state')
     setState(snap)
+    setLastSyncAt(Date.now())
   } catch { /* ignore */ }
   openStream()
 }
@@ -54,6 +100,19 @@ function openStream () {
   source = new EventSource('/api/events' + authQuery(token()))
   source.onmessage = (event) => {
     setState(JSON.parse(event.data))
+    setLastSyncAt(Date.now())
+  }
+  source.addEventListener('ping', () => {
+    setLastSyncAt(Date.now())
+  })
+  source.onerror = () => {
+    if (source?.readyState === EventSource.CLOSED && unlocked()) {
+      window.setTimeout(() => {
+        if (unlocked() && (!source || source.readyState === EventSource.CLOSED)) {
+          void resyncNow({ reopenStream: true })
+        }
+      }, 2000)
+    }
   }
 }
 
@@ -99,6 +158,7 @@ export async function unlock (next = token()) {
     } else {
       setState(primarySnap)
     }
+    setLastSyncAt(Date.now())
     openStream()
   } catch (err) {
     setUnlocked(false)

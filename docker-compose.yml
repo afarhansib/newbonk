@@ -1,5 +1,6 @@
 services:
   bot:
+    image: newbonk-bot:latest
     build: .
     container_name: newbonk-bot
     env_file: .env
