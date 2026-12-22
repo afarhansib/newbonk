@@ -495,6 +495,10 @@ async function connect () {
     touchActivity()
   })
 
+  for (const ev of ['set_time', 'network_stack_latency', 'update_attributes', 'mob_effect', 'move_entity_delta', 'move_entity_absolute']) {
+    client.on(ev, touchActivity)
+  }
+
   client.on('text', () => {
     touchActivity()
   })
